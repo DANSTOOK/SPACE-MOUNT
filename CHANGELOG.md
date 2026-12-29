@@ -10,6 +10,16 @@ Para volver a cualquier versión etiquetada, mira la sección *Rollback* de esa 
 
 ## [Sin publicar]
 
+### Añadido
+- **Nueve pickups nuevos en `L_TestSandbox`**, uno por cada familia del catálogo:
+  regolito x12, hielo de agua x7, placa de circuito x3, celda de energía x5,
+  cartucho de oxígeno x2, kit de parches x4, multiherramienta, cortador de plasma
+  y núcleo de datos. Las tres herramientas y el artefacto son `bUnique`, así que
+  sirven para comprobar en el mapa que de un arma solo entra una.
+- **Materiales por tipo de objeto** (`MI_Pickup_Recurso`, `_Consumible`,
+  `_Herramienta`, `_Artefacto`): el suelo del sandbox se lee de un vistazo sin
+  tener que acercarse a leer el aviso.
+
 ### En curso
 - Arrastrar casillas con el ratón en la rejilla del inventario, partir pilas
   indicando cantidad y casilla de descarte. El C++ que lo sostiene
