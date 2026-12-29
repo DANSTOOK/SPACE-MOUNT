@@ -365,3 +365,99 @@ void UInventoryComponent::DebugLogInventory() const
 		}
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Transferencia entre inventarios: cofres, cajas y estaciones
+// ---------------------------------------------------------------------------
+
+int32 UInventoryComponent::TransferSlotTo(UInventoryComponent* Target, int32 SlotIndex, int32 Amount)
+{
+	if (Target == nullptr || Target == this || !Slots.IsValidIndex(SlotIndex) || Slots[SlotIndex].IsEmpty())
+	{
+		return 0;
+	}
+
+	FInventorySlot& Source = Slots[SlotIndex];
+	// Amount < 0 significa "la pila entera", que es lo normal al hacer clic en un cofre.
+	const int32 Wanted = (Amount < 0) ? Source.Quantity : FMath::Min(Amount, Source.Quantity);
+	if (Wanted <= 0)
+	{
+		return 0;
+	}
+
+	// Se pregunta antes de quitar: si el destino solo acepta parte, el resto
+	// debe quedarse donde estaba y no evaporarse por el camino.
+	UItemDataAsset* Item = Source.Item;
+	const int32 Moved = Target->AddItem(Item, Wanted);
+	if (Moved <= 0)
+	{
+		return 0;
+	}
+
+	Source.Quantity -= Moved;
+	if (Source.Quantity <= 0)
+	{
+		Source.Clear();
+	}
+
+	OnItemRemoved.Broadcast(Item, Moved);
+	OnInventoryUpdated.Broadcast();
+	return Moved;
+}
+
+int32 UInventoryComponent::TransferAllTo(UInventoryComponent* Target)
+{
+	if (Target == nullptr || Target == this)
+	{
+		return 0;
+	}
+
+	int32 Total = 0;
+	for (int32 Index = 0; Index < Slots.Num(); ++Index)
+	{
+		if (!Slots[Index].IsEmpty())
+		{
+			Total += TransferSlotTo(Target, Index, -1);
+		}
+	}
+	return Total;
+}
+
+// ---------------------------------------------------------------------------
+// Barra rapida: las primeras HotbarSize casillas del propio inventario
+// ---------------------------------------------------------------------------
+
+void UInventoryComponent::SetSelectedHotbarSlot(int32 Index)
+{
+	const int32 Limit = FMath::Min(HotbarSize, Slots.Num());
+	if (Limit <= 0 || Index < 0 || Index >= Limit || Index == SelectedHotbarSlot)
+	{
+		return;
+	}
+
+	SelectedHotbarSlot = Index;
+	OnHotbarSelectionChanged.Broadcast(SelectedHotbarSlot, GetSelectedItem());
+}
+
+void UInventoryComponent::CycleHotbarSlot(int32 Delta)
+{
+	const int32 Limit = FMath::Min(HotbarSize, Slots.Num());
+	if (Limit <= 0 || Delta == 0)
+	{
+		return;
+	}
+
+	// Modulo con correccion de signo: en C++ -1 % 9 da -1, no 8.
+	const int32 Next = ((SelectedHotbarSlot + Delta) % Limit + Limit) % Limit;
+	SetSelectedHotbarSlot(Next);
+}
+
+UItemDataAsset* UInventoryComponent::GetSelectedItem() const
+{
+	return Slots.IsValidIndex(SelectedHotbarSlot) ? Slots[SelectedHotbarSlot].Item : nullptr;
+}
+
+int32 UInventoryComponent::GetSelectedQuantity() const
+{
+	return Slots.IsValidIndex(SelectedHotbarSlot) ? Slots[SelectedHotbarSlot].Quantity : 0;
+}

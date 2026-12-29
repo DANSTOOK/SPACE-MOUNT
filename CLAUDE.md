@@ -11,7 +11,8 @@ No se escribe lógica narrativa, cinemáticas ni misiones de los 3 capítulos to
 | Bloque | Sistema | Estado |
 |---|---|---|
 | 1 | Inventario y loot | **Verificado en PIE, incluidos los casos limite** |
-| 1b | Gravedad por cuerpo celeste | C++ escrito, **sin compilar** |
+| 1b | Gravedad por cuerpo celeste | C++ **compilado**; falta crear `DA_Luna` y enchufarlo al GameMode |
+| 1c | Cofres y barra rápida de 9 ranuras | C++ escrito, **sin compilar** |
 | 2 | Armas láser y daño | No empezado |
 | 3 | Crafteo | No empezado |
 
@@ -249,16 +250,52 @@ Art/Previews/   renders de referencia y turnarounds
 ## Cabos sueltos conocidos
 
 - **`BPDA_ItemBase` está huérfano.** Lo creé como espejo en Blueprint mientras el
-  módulo C++ no compilaba. Los ítems reales (`DA_Helio3`, `DA_Chatarra`,
-  `DA_Moscovio115`) son de la clase C++ `UItemDataAsset`, así que ese Blueprint no
-  lo usa nadie. Borrarlo cuando se confirme que no hay referencias.
-- **`MaxStack = 40` por defecto está en el C++ pero sin compilar.** Los tres Data
-  Assets ya llevan 40 guardado; el valor por defecto solo afecta a ítems nuevos y
-  entrará en la próxima compilación.
-- **Pendiente de compilar (4 cambios en C++).** El editor los ignora hasta la
-  próxima compilación: `UCelestialBodyDataAsset` y `ASpaceMountGameModeBase`
-  (clases nuevas, exigen reiniciar el editor), `MaxStack = 40` y `NumSlots = 40`
-  por defecto, y `bUnique` con su regla en `AddItem` / `GetAcceptableAmount`.
-  Mientras tanto las 40 casillas van puestas a mano en la plantilla del
-  `InventoryComponent` de `BP_ThirdPersonCharacter`, y `bUnique` no hace nada
-  todavía porque la propiedad aún no existe en el editor.
+  módulo C++ no compilaba. Los ítems reales son de la clase C++ `UItemDataAsset`,
+  así que ese Blueprint no lo usa nadie. Borrarlo cuando se confirme que no hay
+  referencias. Lo mismo vale para `E_ItemType`, `S_InventorySlot` y
+  `BPI_Interactable`, espejos de la misma época.
+- **`L_TestSandbox` sigue con `GlobalGravityZ = -162` escrito a mano.** Ya no hace
+  falta: `UCelestialBodyDataAsset` y `ASpaceMountGameModeBase` están compilados.
+  Falta crear `DA_Luna`, ponerlo en el GameMode y borrar ese valor suelto.
+- **Pendiente de compilar: cofres y barra rápida.** Son clases y propiedades
+  nuevas, así que el editor las ignora y hay que reiniciarlo tras compilar:
+  `FContainerLootEntry`, `AStorageContainerBase`, y en `UInventoryComponent`
+  `TransferSlotTo`, `TransferAllTo` y la barra rápida (`SetSelectedHotbarSlot`,
+  `CycleHotbarSlot`, `GetSelectedItem`, `OnHotbarSelectionChanged`).
+- **La carpeta `Contenido planetas pruebas` lleva espacios en el nombre.** Unreal
+  los admite pero da guerra al cocinar y en línea de comandos. Hay además una
+  carpeta gemela `Contenido_planetas_pruebas` con las caras del skybox ya
+  importadas: conviene unificarlas.
+- **Los `.exr` del skybox viven dentro de `Content/`.** Por la regla del proyecto,
+  el arte fuente va en `Art/Source/`; dentro de `Content/` ocupan sitio sin que
+  el motor los use.
+- **`8k_earth_clouds` está repetido en las ocho carpetas de planeta.** Es la misma
+  textura ocho veces; una sola compartida ahorra unos 100 MB de LFS.
+- **Las texturas de planeta son 8K.** Para greybox sobra con 2K o 4K; conviene
+  bajarlas antes de que el repositorio pese de más.
+
+## Cofres y barra rápida (escrito, sin compilar)
+
+### Cofres
+`AStorageContainerBase` es un actor con **su propio `UInventoryComponent`**: el
+mismo componente que lleva el jugador, con las mismas reglas de apilado. No hay
+un "inventario de cofre" aparte que pueda divergir.
+
+- El cofre **no abre la UI**. Emite `BP_OnOpened` y el Blueprint decide qué
+  widget mostrar, igual que el resto del inventario no sabe nada de UMG.
+- `TakeSlot`, `TakeAll` y `StoreSlot` pasan por `UInventoryComponent::TransferSlotTo`,
+  que **pregunta antes de quitar**: si en la mochila solo caben 3 de 10, se mueven
+  3 y los otros 7 se quedan en el cofre. Nada se evapora por el camino.
+- `LootTable` es una lista de `FContainerLootEntry` (ítem, mínimo, máximo,
+  probabilidad). Se tira una vez en `BeginPlay`. Con `LootSeed` distinto de 0 el
+  cofre da siempre lo mismo; con 0, cambia cada partida.
+- Como el pickup, se registra solo en el `UInteractorComponent` por overlap.
+
+### Barra rápida
+Son las **primeras 9 casillas del propio inventario**, no un array aparte. Por eso
+arrastrar un objeto a la barra es un `MoveSlot` normal y no hay dos sitios donde
+pueda estar la misma pistola.
+
+`SelectedHotbarSlot` guarda la casilla empuñada y `OnHotbarSelectionChanged` avisa
+al HUD. `CycleHotbarSlot` corrige el signo del módulo a mano, porque en C++
+`-1 % 9` da `-1` y no `8`.

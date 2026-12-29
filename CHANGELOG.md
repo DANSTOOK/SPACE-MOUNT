@@ -20,6 +20,22 @@ Para volver a cualquier versión etiquetada, mira la sección *Rollback* de esa 
   `_Herramienta`, `_Artefacto`): el suelo del sandbox se lee de un vistazo sin
   tener que acercarse a leer el aviso.
 
+### Añadido (escrito, pendiente de compilar)
+- **Cofres y cajas con inventario propio** (`AStorageContainerBase`). Un actor con
+  su propio `UInventoryComponent`: el mismo componente que lleva el jugador, con
+  las mismas reglas de apilado, en vez de un inventario de cofre aparte que pudiera
+  divergir. El cofre no abre la UI: emite `BP_OnOpened` y el Blueprint decide.
+- **`FContainerLootEntry` y tabla de loot**: ítem, cantidad mínima y máxima y
+  probabilidad. Con `LootSeed` fijo un cofre da siempre lo mismo; con 0, cambia.
+- **`TransferSlotTo` y `TransferAllTo`** en `UInventoryComponent`. Preguntan antes
+  de quitar: si en la mochila solo caben 3 de 10, se mueven 3 y los otros 7 se
+  quedan en el cofre. Nada desaparece por el camino.
+- **Barra rápida de 9 ranuras**, como la imagen de referencia. Son las primeras 9
+  casillas del propio inventario, no un array aparte: así arrastrar un objeto a la
+  barra es un `MoveSlot` normal y no hay dos sitios donde pueda estar la misma
+  pistola. `CycleHotbarSlot` corrige el signo del módulo, porque en C++ `-1 % 9`
+  da `-1` y no `8`.
+
 ### En curso
 - Arrastrar casillas con el ratón en la rejilla del inventario, partir pilas
   indicando cantidad y casilla de descarte. El C++ que lo sostiene

@@ -17,6 +17,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnItemAdded, UItemDataAsset*, Item
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnItemRemoved, UItemDataAsset*, Item, int32, Amount);
 
+/** La barra rapida cambio de casilla seleccionada: lo escucha el HUD. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnHotbarSelectionChanged, int32, SlotIndex, UItemDataAsset*, Item);
+
 /**
  * Inventario de casillas con apilado. Se adjunta al personaje jugable.
  *
@@ -113,6 +116,57 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory|Debug", meta = (DevelopmentOnly))
 	void DebugLogInventory() const;
 
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Inventory|Events")
+	FOnHotbarSelectionChanged OnHotbarSelectionChanged;
+
+	// --- Transferencia entre inventarios: lo que hace un cofre -------------
+
+	/**
+	 * Mueve una casilla de ESTE inventario al de Target. Amount < 0 significa
+	 * la pila entera. Mete lo que quepa y deja el resto donde estaba, para que
+	 * "coger" de un cofre lleno nunca haga desaparecer nada.
+	 * @return unidades realmente transferidas.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory|Transferencia")
+	int32 TransferSlotTo(UInventoryComponent* Target, int32 SlotIndex, int32 Amount = -1);
+
+	/**
+	 * Vuelca este inventario entero en Target hasta donde quepa: el boton
+	 * "Coger todo" del cofre.
+	 * @return unidades totales transferidas.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory|Transferencia")
+	int32 TransferAllTo(UInventoryComponent* Target);
+
+	// --- Barra rapida ------------------------------------------------------
+	//
+	// Son las primeras HotbarSize casillas del propio inventario, no un array
+	// aparte. Asi arrastrar un objeto a la barra es un MoveSlot normal, y no
+	// hay dos sitios donde pueda estar la misma pistola.
+
+	/** Cuantas casillas del inventario forman la barra rapida. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventory|Barra rapida")
+	int32 GetHotbarSize() const { return HotbarSize; }
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventory|Barra rapida")
+	int32 GetSelectedHotbarSlot() const { return SelectedHotbarSlot; }
+
+	/** Selecciona una casilla de la barra. Fuera de rango no hace nada. */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory|Barra rapida")
+	void SetSelectedHotbarSlot(int32 Index);
+
+	/** Rueda del raton: +1 a la derecha, -1 a la izquierda. Da la vuelta. */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory|Barra rapida")
+	void CycleHotbarSlot(int32 Delta);
+
+	/** Que hay empunado ahora mismo, o nullptr si la casilla esta vacia. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventory|Barra rapida")
+	UItemDataAsset* GetSelectedItem() const;
+
+	/** Cantidad de la casilla seleccionada. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventory|Barra rapida")
+	int32 GetSelectedQuantity() const;
+
 protected:
 	//~ Begin UActorComponent Interface
 	virtual void OnRegister() override;
@@ -128,6 +182,14 @@ protected:
 	TArray<FInventorySlot> StartingItems;
 
 private:
+
+	/** Las primeras 9 casillas son la barra rapida, como en la imagen de referencia. */
+	static constexpr int32 HotbarSize = 9;
+
+	/** Casilla empunada: 0..HotbarSize-1. */
+	UPROPERTY(Transient)
+	int32 SelectedHotbarSlot = 0;
+
 	/** Estado de runtime. Longitud fija = NumSlots; las vacias tienen Item == nullptr. */
 	UPROPERTY(Transient)
 	TArray<FInventorySlot> Slots;

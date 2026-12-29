@@ -55,3 +55,27 @@ struct SPACEMOUNT_API FInventorySlot
 		return Item == Other.Item && Quantity == Other.Quantity;
 	}
 };
+
+/**
+ * Una linea de la tabla de loot de un contenedor: que item, cuanto y con que
+ * probabilidad. Con Chance < 1 el contenedor no siempre trae lo mismo, que es
+ * lo que hace que valga la pena abrir el siguiente.
+ */
+USTRUCT(BlueprintType)
+struct SPACEMOUNT_API FContainerLootEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot")
+	TObjectPtr<UItemDataAsset> Item = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "1", UIMin = "1"))
+	int32 MinQuantity = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "1", UIMin = "1"))
+	int32 MaxQuantity = 1;
+
+	/** 0 = nunca sale, 1 = sale siempre. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
+	float Chance = 1.0f;
+};
