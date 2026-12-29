@@ -1,0 +1,48 @@
+# ---------------------------------------------------------------
+# Space Mount - Unreal Engine 5.9
+# Lo que NO va al repositorio: todo lo que el motor regenera solo.
+# Regla: si borrandolo y reabriendo el editor vuelve a aparecer, se ignora.
+# ---------------------------------------------------------------
+
+# Generado por el motor y por el compilador
+Binaries/
+Intermediate/
+DerivedDataCache/
+Saved/
+Build/
+
+# Proyectos de Visual Studio / Rider: los regenera el .uproject
+.vs/
+.idea/
+*.sln
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.xcodeproj/
+*.xcworkspace/
+
+# Copias de seguridad hechas a mano durante el desarrollo
+*.bak
+*.bak2
+*.orig
+*.rej
+*.tmp
+
+# Blender guarda el estado anterior en .blend1; para eso ya esta Git
+*.blend1
+*.blend2
+
+# Sistema operativo
+Desktop.ini
+Thumbs.db
+.DS_Store
+
+# Autoguardados del editor (viven en Saved/, pero por si acaso)
+Content/Developers/
+Content/Collections/
+*_BuiltData.uasset
