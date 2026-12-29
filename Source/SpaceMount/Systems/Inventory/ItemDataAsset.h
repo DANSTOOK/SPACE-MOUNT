@@ -9,6 +9,7 @@
 
 class UTexture2D;
 class UStaticMesh;
+class UMaterialInterface;
 
 /**
  * Definicion inmutable de un item. Un Data Asset por item (DA_Helio3, DA_Chatarra,
@@ -58,6 +59,16 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentacion")
 	TSoftObjectPtr<UStaticMesh> WorldMesh;
+
+	/**
+	 * Material del objeto tirado en el suelo.
+	 *
+	 * Vive en el item y no en cada actor colocado a mano: los pickups del mapa
+	 * llevaban su MI_ puesto uno a uno, asi que lo que soltabas desde la mochila
+	 * nacia sin material y salia con el cuadriculado por defecto del motor.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentacion")
+	TSoftObjectPtr<UMaterialInterface> WorldMaterial;
 
 	bool IsStackable() const { return MaxStack > 1; }
 

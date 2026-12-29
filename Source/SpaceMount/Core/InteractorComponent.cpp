@@ -40,10 +40,19 @@ AActor* UInteractorComponent::GetBestInteractable() const
 		return nullptr;
 	}
 
-	const FVector OwnerLocation = Owner->GetActorLocation();
+	// Punto de vista, no posicion del actor: con la camara en tercera persona el
+	// cuerpo mira hacia donde te mueves, no hacia donde apuntas. GetActorEyesViewPoint
+	// es virtual y en un peon poseido devuelve ya la rotacion del controlador.
+	FVector EyeLocation;
+	FRotator EyeRotation;
+	Owner->GetActorEyesViewPoint(EyeLocation, EyeRotation);
+	const FVector ViewDirection = EyeRotation.Vector();
+
+	const float NearDistanceSq = AlwaysReachDistance * AlwaysReachDistance;
 
 	AActor* Best = nullptr;
 	float BestDistanceSq = TNumericLimits<float>::Max();
+	bool bBestIsPreferred = false;
 
 	for (const TWeakObjectPtr<AActor>& Candidate : Candidates)
 	{
@@ -59,12 +68,30 @@ AActor* UInteractorComponent::GetBestInteractable() const
 			continue;
 		}
 
-		const float DistanceSq = FVector::DistSquared(OwnerLocation, Actor->GetActorLocation());
-		if (DistanceSq < BestDistanceSq)
+		const FVector ToTarget = Actor->GetActorLocation() - EyeLocation;
+		const float DistanceSq = ToTarget.SizeSquared();
+
+		// Se prefiere lo que estas mirando; si estas encima, da igual la vista.
+		const bool bLookedAt = (FVector::DotProduct(ViewDirection, ToTarget.GetSafeNormal()) >= ViewDotThreshold);
+		const bool bPreferred = bLookedAt || (DistanceSq <= NearDistanceSq);
+
+		// Un candidato mirado gana a uno que no lo esta aunque este mas lejos.
+		// Entre iguales decide la distancia, que es lo predecible.
+		if (bPreferred != bBestIsPreferred)
 		{
-			BestDistanceSq = DistanceSq;
-			Best = Actor;
+			if (!bPreferred)
+			{
+				continue;
+			}
 		}
+		else if (DistanceSq >= BestDistanceSq)
+		{
+			continue;
+		}
+
+		BestDistanceSq = DistanceSq;
+		bBestIsPreferred = bPreferred;
+		Best = Actor;
 	}
 
 	return Best;

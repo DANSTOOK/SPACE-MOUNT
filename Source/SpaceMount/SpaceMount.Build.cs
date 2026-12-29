@@ -12,7 +12,10 @@ public class SpaceMount : ModuleRules
 			"CoreUObject",
 			"Engine",
 			"InputCore",
-			"EnhancedInput"
+			"EnhancedInput",
+			// Slate: el umbral de arrastre del inventario solo se toca desde aqui
+			"Slate",
+			"SlateCore"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] { });

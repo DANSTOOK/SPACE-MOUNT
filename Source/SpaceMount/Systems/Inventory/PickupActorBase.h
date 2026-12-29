@@ -44,6 +44,13 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+
+	/**
+	 * Pone en la malla lo que diga el item: su malla y su material.
+	 * Se llama al nacer y al inicializar, porque un pickup generado al tirar
+	 * algo recibe su item despues del BeginPlay.
+	 */
+	void ApplyItemVisuals();
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	/** Hook de presentacion: VFX, sonido, animacion de recogida. Implementar en BP. */

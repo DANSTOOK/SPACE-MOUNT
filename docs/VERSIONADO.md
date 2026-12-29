@@ -50,6 +50,36 @@ de cerrarlo.
 
 Si alguien te bloqueó un asset que necesitas, háblalo. No lo fuerces.
 
+### Tres formas distintas de que un guardado falle en silencio
+
+Van ya tres, todas descubiertas perdiendo trabajo. Ninguna da error; en las tres
+el editor se queda tan tranquilo y el `.uasset` en disco sigue siendo el viejo.
+
+| Qué pasa | Cómo se nota | Salida |
+|---|---|---|
+| **1. Ficheros en solo lectura** por el atributo `lockable` | El asset sigue sucio tras guardar | Quitar `lockable`; `chmod u+w` sobre la lista de arriba |
+| **2. `EditorAssetLibrary.save_asset` devuelve `False`** sin decir por qué, con el fichero escribible y sin locks | `get_dirty_content_packages()` sigue listándolo | `EditorLoadingAndSavingUtils.save_packages([pkgs], True)` |
+| **3. El paquete nunca se marca como sucio** | `get_dirty_content_packages()` dice `[]` y el fichero en disco es antiguo | `save_asset(ruta, only_if_is_dirty=False)` |
+
+La tercera es la más traicionera porque **el proyecto parece limpio**. Pasa al
+cambiar propiedades de un widget desde Python — la posición de un
+`CanvasPanelSlot`, por ejemplo: el objeto en memoria cambia, el paquete no se
+ensucia, y un guardado normal lo salta por completo. Se perdió así el cambio de
+posición de los paneles del inventario; se recuperó porque dio por comparar la
+hora del fichero.
+
+**Regla: un guardado no está hecho hasta que lo dice el disco.** Comprobarlo
+cuesta una línea, y es la única comprobación que ha funcionado las tres veces:
+
+```python
+import os, time
+f = 'Content/SpaceMount/UI/WBP_InventoryTest.uasset'
+time.strftime('%H:%M:%S', time.localtime(os.path.getmtime(f)))
+```
+
+Si la hora no es de hace un momento, **no se ha guardado**, diga lo que diga el
+editor y devuelva lo que devuelva la llamada.
+
 ---
 
 ## 2. Ramas

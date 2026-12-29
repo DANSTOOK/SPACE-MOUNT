@@ -39,9 +39,24 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Interaction")
 	AActor* GetBestInteractable() const;
 
-	/** Se enlaza a la accion de input "Interact" (tecla E). */
+	/** Se enlaza a la accion de input "Interact" (tecla F). */
 	UFUNCTION(BlueprintCallable, Category = "Space Mount|Interaction")
 	bool TryInteract();
+
+protected:
+	/**
+	 * Coseno minimo entre la vista y el candidato para considerar que lo estas
+	 * mirando. 0,75 son unos 41 grados a cada lado del centro de la pantalla.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Interaction", meta = (ClampMin = "-1.0", ClampMax = "1.0"))
+	float ViewDotThreshold = 0.75f;
+
+	/**
+	 * Por debajo de esta distancia (cm) un candidato cuenta aunque no lo mires:
+	 * es el "o cuando estas pegado a el" de Minecraft.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Interaction", meta = (ClampMin = "0.0"))
+	float AlwaysReachDistance = 150.0f;
 
 private:
 	/** Weak: un pickup puede destruirse mientras sigue en la lista. */

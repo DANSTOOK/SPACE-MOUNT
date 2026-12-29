@@ -23,7 +23,9 @@ AStorageContainerBase::AStorageContainerBase()
 
 	InteractionSphere = CreateDefaultSubobject<USphereComponent>(TEXT("InteractionSphere"));
 	InteractionSphere->SetupAttachment(MeshComponent);
-	InteractionSphere->SetSphereRadius(220.0f);
+	// Mas alcance que un pickup: un cofre se abre desde donde lo estas mirando,
+	// no solo pegado a el (ver ViewDotThreshold en UInteractorComponent).
+	InteractionSphere->SetSphereRadius(320.0f);
 	InteractionSphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	InteractionSphere->SetCollisionResponseToAllChannels(ECR_Ignore);
 	InteractionSphere->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
@@ -148,7 +150,8 @@ FText AStorageContainerBase::GetInteractionPrompt_Implementation() const
 
 	if (IsEmpty())
 	{
-		return FText::Format(LOCTEXT("ContainerEmpty", "{0} (vacio)"), Name);
+		// Vacio no es inservible: sigue siendo donde guardar cosas.
+		return FText::Format(LOCTEXT("ContainerEmpty", "Guardar en {0}"), Name);
 	}
 
 	return FText::Format(LOCTEXT("ContainerOpen", "Abrir {0}"), Name);

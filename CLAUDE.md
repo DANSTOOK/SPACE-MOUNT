@@ -67,12 +67,24 @@ tecla. Si cambia el nombre o la cantidad, el aviso cambia sin tocar la UI.
 
 | Tecla | Acción |
 |---|---|
-| **F** | Interactuar / recoger (`IA_Interact`) |
-| **E** | Abrir y cerrar la mochila (`IA_Inventory`) |
+| **F** | Recoger del suelo, y pasar la casilla marcada al otro inventario (`IA_Interact`) |
+| **E** | Abrir y cerrar la mochila, y abrir y cerrar el cofre que estés mirando (`IA_Inventory`) |
 | **1**–**9** | Elegir ranura de la barra rápida (`IA_HotbarSlot`) |
 | **Rueda** | Pasar de ranura en ranura (`IA_HotbarCycle`) |
 | WASD | Mover |
 | Espacio | Saltar |
+
+**E abre contenedores, F no.** Antes F abría cualquier cosa que tuviera delante,
+así que al apuntar a un cofre no podías recoger lo que tenías a los pies. Ahora
+el reparto es por **qué** es el objetivo, no por qué clase tiene:
+`RecogerDelSuelo` ignora todo lo que lleve un `UInventoryComponent`, y el E del
+personaje llama a `TryInteract` solo cuando el objetivo sí lo lleva. No se
+castea a `AStorageContainerBase`, así que un dron o una terminal con almacén
+funcionan igual sin tocar nada.
+
+Efecto que conviene conocer: **con un cofre a la vista, F no recoge el objeto
+que tienes al lado** hasta que mires al objeto. El cofre es el mejor objetivo y
+F lo salta a propósito.
 
 **Las teclas viven en `IMC_Default.DefaultKeyMappings`, no en `Mappings`.** En
 UE 5.9 el `InputMappingContext` conserva un array `Mappings` heredado que el
@@ -106,9 +118,43 @@ hay que tocar esos dos textos; no se leen del `IMC_Default`.
 
 `WBP_InventoryTest` pinta una **rejilla de 8 columnas** con una celda por casilla
 real, ocupada o no: las vacías muestran su índice, las llenas nombre y cantidad.
-Cada celda es un `WBP_InventorySlot` (un `Border` con un `TextBlock`) que se crea
-en `RefrescarInventario` y sabe pintarse sola con su evento `Rellenar`. La UI
-sigue sin conocer el catálogo: recorre `GetSlots()` y ya está.
+Cada celda es un `WBP_InventorySlot` que se crea en `RefrescarInventario` y sabe
+pintarse sola con su evento `Rellenar`. La UI sigue sin conocer el catálogo:
+recorre `GetSlots()` y ya está.
+
+**La rejilla empieza en la casilla 9, no en la 0.** Las nueve primeras son la
+barra rápida, y pintarlas en los dos sitios hacía creer que el objeto estaba
+duplicado. Cada casilla se ve en un sitio y en uno solo: la rejilla salta
+`_array_index < GetHotbarSize()` y corre la posición (`_pos = índice − tope`),
+pero el recuento de «casillas usadas» sigue siendo sobre las 40, porque la barra
+es parte de la mochila aunque se dibuje abajo.
+
+**La celda tiene dos capas, no un texto.** `SlotBorder` → `SlotStack` (un
+`Overlay`) → `SlotLabel` (nombre, arriba, fuente 6, centrado) y `QtyLabel`
+(cantidad, abajo a la derecha, fuente 11 en negrita). Con un solo `TextBlock` la
+cantidad no podía ir a otro tamaño que el nombre, y es la cantidad lo que se
+busca de un vistazo. El borde recorta a sus límites: sin eso, un nombre largo
+como «Cortador de plasma» se comía la cantidad.
+
+**El color lo pone la familia del ítem, no el ítem.** `ColorDeTipo` mapea
+`EItemType` a un color con un `select`, y `ColorEnReposo` decide qué color le
+toca a la casilla cuando no está marcada. Con veintidós ítems, veintidós colores
+no se distinguen; cinco familias sí:
+
+| Familia | Color |
+|---|---|
+| Recurso | azul |
+| Consumible | verde |
+| Herramienta | ámbar |
+| Arma | rojo |
+| Artefacto | morado |
+
+**Medidas, tras encogerlas a la mitad:** celda 50×34 en la mochila y el cofre,
+50×44 en la barra. Los dos paneles van **anclados al centro**, el cofre pegado
+al eje por su derecha y la mochila por su izquierda, con 30 px entre ellos;
+anclados a los bordes de la pantalla se habrían separado al ensanchar. Los dos
+se **ajustan a su contenido**, así que un cofre de 8 casillas no deja medio
+panel vacío y uno de 24 no se sale.
 
 **El toggle dispara con `Started`, no con `Triggered`.** `Triggered` se repite cada
 fotograma mientras la tecla está bajada, así que el menú se abría y cerraba muchas
@@ -134,7 +180,7 @@ sabe arrastrarse y sabe recibir, y el menú solo las coloca.
   `Cantidad / 2`). Repetir baja 40-20-10-5-2-1, que da cualquier cantidad sin
   pedir un número por teclado.
 
-Dos cosas que costaron encontrar y conviene no volver a pisar:
+Tres cosas que costaron encontrar y conviene no volver a pisar:
 
 - **El `UserWidget` de la casilla tenía `SelfHitTestInvisible`.** Con eso sus
   eventos de ratón (`OnMouseButtonDown`, `OnDragDetected`, `OnDrop`) no se
@@ -142,6 +188,55 @@ Dos cosas que costaron encontrar y conviene no volver a pisar:
 - **El pin `DragKey` de `DetectDragIfPressed` nace vacío.** En el editor el nodo
   aparece con el botón izquierdo puesto, pero creado por código llega sin tecla
   y el arrastre no arranca jamás. Hay que escribir `"LeftMouseButton"` a mano.
+- **Slate exige mover 5 px antes de dar por empezado un arrastre**, y ese mínimo
+  está forzado en el motor (`SetupPhysicalSensitivities`: `max(1 mm, 5 px)` en
+  escritorio). No es variable de consola ni opción del proyecto: solo se cambia
+  con `FSlateApplication::SetDragTriggerDistance`, desde C++. Con el mínimo de
+  serie el inventario se sentía pastoso.
+
+### El umbral de arrastre
+
+`USpaceMountUIStatics` (en `Core/`) existe solo para eso: lo que Slate no deja
+tocar desde Blueprint. El menú lo baja a **2 px** en su `Construct` y lo devuelve
+en su `Destruct`.
+
+- **No puede ser 0.** Con cero, un clic quieto ya cuenta como arrastre y se come
+  el clic que marca la casilla. Dos píxeles arrancan casi al pulsar sin perder
+  el clic.
+- **Hay que devolverlo.** El umbral es de toda la aplicación, no del widget: sin
+  `RestoreDragTriggerDistance`, el editor se queda con el del juego al parar la
+  partida.
+- El módulo necesita `Slate` y `SlateCore` en `SpaceMount.Build.cs`; `Engine`
+  no basta para incluir `SlateApplication.h`.
+
+### La casilla marcada
+
+Marcar **no es empuñar**. La barra rápida dice qué llevas en la mano
+(`SelectedHotbarSlot`); la casilla marcada dice sobre qué va a actuar la
+siguiente tecla, que es lo que hacía falta para ver cuál del cofre estás
+cogiendo. En la rejilla el clic izquierdo marca (borde amarillo) y **F** la pasa
+al otro lado; en la barra el clic empuña en vez de marcar (`EsBarra` lo decide
+en `OnMouseButtonDown`).
+
+**Vive en `UInventoryComponent`, no en el widget** (`GetMarkedSlot` /
+`SetMarkedSlot` / `ClearMarkedSlot`): cada refresco destruye y recrea las celdas,
+así que una marca guardada en la celda no sobreviviría a un repintado. Una
+casilla que se vacía deja de estar marcada sola, de modo que nadie tiene que
+acordarse de desmarcar después de cada traspaso.
+
+`TraspasarMarcada` mira primero el cofre y luego la mochila, así que **una sola
+tecla sirve para las dos direcciones**: si hay algo marcado en el cofre, F lo
+trae; si no, manda al cofre lo marcado en la mochila.
+
+### Arrastrar a una casilla concreta
+
+`TransferSlotTo` reparte con `AddItem`, que decide él dónde cae. Eso bastaba para
+«coger todo», pero arrastrar del cofre a la ranura 5 de la barra tiene que caer
+**en la 5**. Para eso está `TransferSlotToIndex`, con las mismas reglas que
+`MoveSlot` dentro de un inventario: misma pila apila lo que quepa, destino vacío
+la ocupa, ítem distinto las intercambia — y el intercambio solo con la pila
+entera, porque media pila intercambiada no significa nada. Respeta `bUnique` por
+los dos lados, para que nadie acabe con dos pistolas.
 
 Verificado en PIE con arrastres de ratón de verdad, no llamando al C++:
 
@@ -167,6 +262,21 @@ el objeto que evaporarlo por un fallo al spawnear.
 Soltar **fuera del menú** hace lo mismo, por `OnDragCancelled`. Es la misma
 llamada, así que las dos formas de tirar no pueden divergir.
 
+**El aspecto del objeto tirado sale del ítem, no del actor.** Los pickups
+colocados en el mapa llevaban su material puesto **a mano, actor por actor**
+(`MI_Pickup_Chatarra`, `_Helio3`, `_Moscovio`), y el catálogo no guardaba
+ninguno: lo que generabas al soltar nacía sin material y salía con el
+cuadriculado gris por defecto del motor, y a escala 1,0 cuando los del mapa
+están a 0,6. Ahora `UItemDataAsset` tiene `WorldMaterial` junto a `WorldMesh`, y
+`APickupActorBase::ApplyItemVisuals` los aplica al nacer **y** al recibir su
+ítem — las dos, porque un pickup generado recibe el suyo después del `BeginPlay`.
+
+Los 22 ítems lo tienen relleno: el suyo propio si lo tenían, el de su familia si
+no (`MI_Pickup_Recurso`, `_Consumible`, `_Herramienta`, `_Arma`, `_Artefacto`).
+Son soft refs pero se cargan de forma **síncrona**: son soft para no cargar el
+catálogo entero al arrancar, y cuando el pickup ya existe su aspecto hace falta
+en ese mismo fotograma, no un rato después.
+
 | Caso | Resultado |
 |---|---|
 | Arrastrar a TIRAR | Helio-3 x24 sale de la mochila, pickups **21 → 22** |
@@ -175,9 +285,12 @@ llamada, así que las dos formas de tirar no pueden divergir.
 
 ### Lo que falta en la mochila
 
-- No hay iconos: las celdas son texto.
+- No hay iconos: las celdas son texto de color, no imágenes. `Icon` existe en
+  `UItemDataAsset` y está vacío en los 22 ítems.
 - No hay límite de peso: `GetTotalWeight` informa, pero nada lo usa para frenar.
-- La rejilla se sale un poco por abajo del panel; es cosmético.
+- **Ninguna de estas pruebas se ha hecho con ratón de verdad en esta tanda.** El
+  arrastre a ranura concreta, el clic que marca y el F que traspasa se
+  comprobaron llamando al C++ y mirando el resultado, no arrastrando.
 
 ## Gravedad: una propiedad del cuerpo celeste, no del mapa
 
@@ -401,7 +514,9 @@ Importado en `Content/SpaceMount/Characters/Astronaut/`:
 | `SK_Astronaut_Skeleton` | 27 huesos |
 | `SK_Astronaut_PhysicsAsset` | generado en el import |
 | `SM_AstronautHelmet` | el casco, 8 ranuras de material |
-| `Animations/A_Astronaut_*` | las seis secuencias |
+| `Animations/Locomotion/` | `A_Astronaut_Idle`, `_Walk`, `_Run` |
+| `Animations/Jump/` | `A_Astronaut_JumpStart`, `_JumpLoop`, `_JumpLand`, `_Jump` |
+| `Animations/Crouch/` | `A_Astronaut_Crouch`, `_CrouchIdle` |
 | `Textures/T_Astronaut_*` | las cuatro texturas |
 | `Materials/M_Astronaut_Body` | las cuatro texturas cableadas |
 | `Materials/M_Helmet_Black` | carcasa negra, rugosidad 0,46 |
@@ -417,13 +532,492 @@ Tres cosas que costaron y conviene no repetir:
 - **Normal, Roughness y Metallic entran como color sRGB.** Hay que ponerles
   `SRGB=false` y la compresión correcta (`TC_Normalmap` / `TC_Masks`) o el material
   ni siquiera compila.
+
+### El astronauta ya es el personaje jugable
+
+El maniquí está sustituido **dentro de `BP_ThirdPersonCharacter`**, no en un
+Blueprint nuevo. Es deliberado: ese Blueprint es el que lleva el
+`UInventoryComponent`, el `UInteractorComponent` y el input de la barra rápida,
+todo verificado en PIE. Cambiar el peón del GameMode por un `ACharacter` recién
+creado habría dejado fuera los bloques 1, 1c y toda esa prueba.
+
+Lo que cambió en ese Blueprint:
+
+| Qué | Valor |
+|---|---|
+| `CharacterMesh0` → malla | `SK_Astronaut` |
+| Posición relativa | `(0, 0, −88)`, pies al fondo de la cápsula |
+| Rotación relativa | yaw **−90°**, para que mire a +X |
+| Componente `Casco` | `SM_AstronautHelmet`, hijo de la malla |
+
+`BP_Astronaut` existe en `Characters/Astronaut/` como **`ACharacter` limpio de
+referencia**, con la misma malla y el mismo casco. No lo usa el GameMode; sirve
+para cuando el personaje se separe de la plantilla.
+
+**El casco se engancha al hueso en `BeginPlay`, no en el panel de componentes.**
+`AttachSocketName` no está expuesto a las herramientas del editor
+(«is not marked for Blueprint or editor access»), así que no se puede fijar el
+acople desde el panel por MCP. En su lugar hay un `AttachComponentToComponent`
+(destino `Casco`, padre `Mesh`, socket `HelmetSocket`, las tres reglas en
+**SnapToTarget**) insertado **entre `BeginPlay` y el `CreateWidget` que ya
+estaba**, para no romper esa cadena. Sin SnapToTarget el casco heredaría su
+desplazamiento relativo encima del socket y acabaría al doble de altura.
+
+La posición relativa `(0, 2, 152)` del componente es la del hueso `head`
+traducida de Blender, `(0, −0,02, 1,52)` m, con la conversión `(x, y, z) →
+(x, −y, z) × 100`. Sirve para que el casco se vea en su sitio **en el editor**,
+donde el `BeginPlay` no corre; en juego manda el socket.
+
+**El acople sale derecho con rotación cero.** Era el cabo suelto: el hueso
+`head` lleva 92,6° propios en Blender y cabía que el casco saliera girado. Se
+comprobó en el visor con el casco montado y asienta bien, sin compensación.
+
+### El Animation Blueprint
+
+`ABP_Astronaut` vive en `Characters/Astronaut/`, sobre `SK_Astronaut_Skeleton`, y
+es el `AnimClass` de la malla tanto en `BP_ThirdPersonCharacter` como en
+`BP_Astronaut`. Sustituye al `AnimationSingleNode` que dejaba al personaje en
+pose de idle mientras andaba.
+
+Tres variables, escritas una vez por fotograma en `BlueprintUpdateAnimation`:
+
+| Variable | De dónde sale |
+|---|---|
+| `Speed` | `VSizeXY` de la velocidad del peón |
+| `bIsFalling` | `IsFalling` del `CharacterMovement` |
+| `bIsCrouching` | `bIsCrouched` del `Character` |
+
+**`Speed` es la velocidad horizontal, no el módulo del vector.** Con la gravedad
+lunar la caída acumula mucha velocidad vertical; usando `VSize` el personaje
+habría pasado a correr en pleno salto. La fase aérea la decide `bIsFalling`, no
+la rapidez.
+
+La máquina de estados `Locomotion` tiene **cinco** estados: `Idle`,
+`CrouchIdle`, `Moving` (el BlendSpace de andar y correr, ver más abajo) y los
+tres del salto, cuyas transiciones se listan en su propia sección:
+
+| Transición | Regla | Mezcla |
+|---|---|---|
+| Idle → Moving | `Speed > 10` y no agachado | 0,15 s |
+| Moving → Idle | `Speed <= 10` | 0,15 s |
+| Idle ↔ CrouchIdle | `bIsCrouching` | 0,2 s |
+| Idle/Moving → JumpStart | `bIsFalling` | 0,1 s |
+
+`A_Astronaut_Crouch`, la transición de 16 fotogramas, **no se usa**: el salto de
+Idle a CrouchIdle lo cubre el crossfade de 0,2 s. Queda para cuando el agachado
+necesite entrada propia.
+
+### Lo que la primera prueba en PIE destapó
+
+Montar el AnimBP no bastó: la primera partida sacó tres fallos, los tres
+medidos en el PIE vivo, no deducidos.
+
+**El casco salía cien veces más grande.** El `AttachComponentToComponent` llevaba
+la regla de escala en `SnapToTarget`, así que el casco adoptaba la escala del
+socket en vez de la suya. Medido en PIE: escala de mundo `(100, 100, 100)` con
+escala relativa 1. Ahora la regla de escala es **`KeepWorld`**; la de posición y
+la de rotación siguen en `SnapToTarget`, que es lo que de verdad hace falta.
+El `HelmetSocket` en sí está bien: cuelga de `head` con transformación identidad.
+
+**El idle tenía los brazos en A-pose.** No era que el AnimBP no evaluara: en PIE
+`Speed` valía 0, el estado era Idle y la secuencia avanzaba. El problema era la
+animación: el brazo salía a **34° de la vertical**, que es la pose de reposo del
+rig. Un idle de pie quiere los brazos colgando. Corregido en las seis acciones
+con una aducción de **−22° en X** sobre el `upperarm`; el idle queda en **14°/10°**.
+
+**Los dos brazos braceaban a la vez.** En `A_Run` y `A_Walk` el `upperarm`
+izquierdo y el derecho tenían el mismo balanceo en el mismo fotograma, así que
+el personaje corría con los dos brazos adelante y los dos atrás. Las piernas sí
+estaban bien opuestas. El braceo se ha **reescrito desde la fase de las piernas**:
+el brazo copia el muslo contrario, con ganancia 1,4 al correr y 1,0 al andar.
+Además el codo estaba recto: ahora lleva **88° al correr y 39° al andar**.
+
+**Tres medidas que evitan volver a adivinar los ejes:**
+
+| Qué | Resultado |
+|---|---|
+| Hacia dónde mira el personaje | **−Y**, medido por la dirección de `ball_l` (los dedos del pie) |
+| Aducción del `upperarm` (subir/bajar el brazo) | eje **X**; X negativo pega el brazo al cuerpo |
+| Balanceo del `upperarm` (adelante/atrás) | eje **Z**, y el signo está **espejado** entre izquierda y derecha |
+
+Ese espejo es justo lo que causó el braceo en fase: al animar se le había puesto
+el signo contrario a cada lado creyendo que hacía falta, y el resultado fue que
+los dos brazos iban juntos.
+
+**Las acciones están en euler, no en quaternion.** `pose.bones[...].rotation_euler`,
+y no todos los huesos tienen las tres curvas: hay acciones que animan solo Y y Z
+del brazo. Escribir una clave en un índice que no existía sin mirar los otros dos
+**borra** la animación de esos canales. Hay que componer la rotación entera
+(euler → matriz → delta → euler) en vez de sumar a un solo canal.
+
+### Lo que la segunda prueba en PIE destapó: el encorvado
+
+Con los brazos ya corregidos, el vídeo de la partida mostró al personaje
+andando y corriendo doblado hacia delante, casi mirando al suelo. No era la
+cámara: la inclinación estaba **escrita en las animaciones**.
+
+| Acción | Columna antes | Columna ahora |
+|---|---|---|
+| `A_Walk` | 18,2° | **8,4°** |
+| `A_Run` | 30,2° | **14,5°** |
+| `A_CrouchIdle` | 39,2° | **31,4°** |
+| `A_Idle` | 5,2° | sin tocar |
+
+Treinta grados es postura de esprint de velocista, no de carrera normal, y la
+cabeza solo compensaba catorce, así que el personaje corría mirándose las botas.
+Los valores se midieron como el ángulo del hueso `spine_02` respecto a la
+vertical, no a ojo.
+
+**La corrección escala las claves, no las sustituye.** Se multiplica la curva X
+de `spine_01`, `spine_02`, `spine_03` y `neck_01` por un factor, así que el
+ritmo de la animación se conserva y solo baja la amplitud. Hicieron falta dos
+pasadas porque el factor correcto no se adivina: la pose de reposo ya aporta
+unos 5° que no se escalan.
+
+**No todas las acciones animan los cuatro huesos de la columna.** `A_Walk` solo
+tiene curva en `spine_01`; `A_Run`, en `spine_01` y `spine_02`. Por eso el bucle
+salta los huesos sin curva en vez de crearlas: crear una curva donde no la había
+mete una pose nueva en vez de atenuar la que hay.
+
+### El fallo más caro: exportar sin limpiar la pose
+
+El personaje salía flotando y medio agachado **estando en `Idle`**. No era la
+máquina de estados: en la partida `Speed` valía 0, `bIsFalling` y `bIsCrouching`
+eran falsos y la columna estaba a 0,4°. Lo que fallaba era la altura — el hueso
+`foot_l` estaba a **65,8 cm** cuando con la cápsula a 117,15 y media altura 88
+tenía que estar a 29,15.
+
+La causa: **`A_Idle` no anima las piernas.** Sus únicas curvas son pelvis,
+columna, clavículas, brazos y dedos. En Blender, un hueso sin curva conserva lo
+último que tuviera la pose, y cambiar de acción **no lo devuelve al reposo**. Al
+exportar en bucle, cada acción se llevaba congelada la pose que dejó la
+anterior: el idle salió con las rodillas a 14,5° y 53,2°, una pose de carrera.
+
+Medido, la suela sobre el suelo antes y después de limpiar:
+
+| Acción | Antes | Después |
+|---|---|---|
+| `A_Idle` | **+27,6 cm** | 0,0 cm |
+| `A_Walk` | 0,0 cm | 0,0 cm |
+| `A_CrouchIdle` | −0,6 cm | +0,4 cm |
+
+**Regla: antes de asignar cada acción para exportar, devolver todos los huesos
+al reposo** (`rotation_euler`, `rotation_quaternion`, `location` y `scale`).
+Son cuatro líneas y evitan que una acción contamine a la siguiente.
+
+### Los dos lados llevaban la misma curva
+
+En `A_Jump`, `A_Crouch` y `A_CrouchIdle` el brazo izquierdo y el derecho tenían
+**las mismas claves, con los mismos valores**. Como el eje Z está espejado entre
+lados, valores iguales mueven los brazos en sentidos opuestos: al saltar, uno se
+abría a 20,6° y el otro se pegaba al cuerpo a 2°.
+
+El lado derecho se ha reconstruido como espejo del izquierdo: **X e Y se copian
+tal cual, Z se invierte**. X no está espejado — eso también se midió, no se
+supuso. Las tres acciones quedan simétricas (20,6° / 21,2° en el salto).
+
+### Los 2 cm de despegue: la cápsula mide 90, no 88
+
+El personaje flotaba un par de centímetros. No era la animación: en `A_Idle` la
+suela está exactamente en 0. Era aritmética del Blueprint.
+
+| Dato | Valor |
+|---|---|
+| Media altura de la cápsula de `BP_ThirdPersonCharacter` | **90** |
+| Posición relativa de la malla que tenía puesta | **−88** |
+| Punto más bajo de `SK_Astronaut` respecto a su origen | 0,03 cm |
+
+La cápsula apoya su fondo en el suelo a `actor_z − 90`, pero la malla colgaba de
+`actor_z − 88`, así que los pies quedaban 2 cm por encima. **La posición de la
+malla no es un número fijo: es menos la media altura de la cápsula.** Ahora se
+deriva de ella, así que si la cápsula cambia, la malla la sigue.
+`BP_Astronaut` tiene cápsula de 88 y malla en −88, que ya era coherente.
+
+### Las manos caían por delante del cuerpo
+
+Con los brazos ya bajados, las manos seguían yéndose hacia el abdomen. Medido
+desde la pelvis en `A_Idle`: 34,3 cm a un lado pero **10,4 cm por delante**. Lo
+lateral estaba bien; lo que sobraba era el adelantamiento.
+
+Se corrige en el **antebrazo**, no en el hombro: +12° en Z en el izquierdo y −12°
+en el derecho, que es el mismo eje espejado de siempre. Las manos quedan a 35 cm
+a los lados y **4,9 cm por delante**, colgando junto a la cadera.
+
+`A_Idle` se ha espejado además como el salto y el agachado, porque sus curvas
+eran distintas por lado y una mano caía 5 cm más adelante que la otra. Un idle
+de pie no tiene motivo para ser asimétrico.
+
+**El casco no sale en la vista previa del Animation Blueprint, y es normal.** Ese
+editor solo muestra la malla esquelética; el casco es un `StaticMeshComponent`
+del Blueprint del personaje que se engancha en `BeginPlay`. Que falte ahí no
+dice nada del casco.
+
+### El casco no asentaba: el socket heredaba 92,6° del hueso
+
+El casco salía mal puesto y dejaba ver pelo por la nuca. No era la malla del
+casco: medido en Blender con el casco colocado donde lo pone el socket, la
+carcasa cubre la nuca entera.
+
+Era el acople. `HelmetSocket` colgaba de `head` con transformación identidad,
+pero **el propio hueso `head` lleva 92,6° de roll en la pose de referencia**, así
+que la transformada de mundo del socket era `roll 92,6°`. Como el casco se
+acopla con `SnapToTarget` de rotación, en juego salía volcado casi noventa
+grados.
+
+| Medida en la pose de referencia | Antes | Ahora |
+|---|---|---|
+| Rotación relativa de `HelmetSocket` | 0, 0, 0 | **roll −92,6°** |
+| Rotación de mundo del socket | roll **92,6°** | 0, 0, 0 |
+
+La compensación va en el socket, no en el Blueprint: así el casco sale derecho y
+**sigue girando con la cabeza**, que es lo que se perdería quitando el
+`SnapToTarget`. La malla del casco no se ha tocado.
+
+### Correr y andar daban un tirón cada vuelta: faltaba la clave de cierre
+
+El bucle de carrera se notaba «buggeado» una vez por segundo. Medido: al pasar
+del último fotograma al primero los huesos saltaban **entre 2,4 y 3,6 veces** lo
+que se mueven en un fotograma normal.
+
+Las claves de las piernas van **cada 4 fotogramas**, y el ciclo son 6 tramos =
+**24 fotogramas** en `A_Run` y 8 tramos = **32** en `A_Walk`. La duración del
+clip era correcta; lo que faltaba era la clave del cierre. La última clave
+estaba en el **21** (resp. 29), así que la pierna se quedaba congelada tres o
+cuatro fotogramas y luego pegaba el salto.
+
+La corrección añade en cada curva cíclica una clave en el fotograma **N+1** con
+el valor del fotograma 1, y exporta el rango 1..N. El ciclo cierra entonces
+exacto:
+
+| | Antes | Ahora |
+|---|---|---|
+| Desajuste del fotograma N+1 con el 1 | — | **0,000°** |
+| Salto del último fotograma al primero (`A_Run`) | 2,7× un paso | **0,8×** |
+| Salto del último al primero (`A_Walk`) | 3,0× un paso | **0,7×** |
+
+**Ojo con recortar claves para «ajustar» el periodo.** Lo intenté y salió peor:
+borrar las claves pasadas del fotograma 21 dejó a `calf_r` interpolando desde la
+clave del 17, con un salto de 62°. Las curvas no comparten posiciones de clave;
+hay que añadir el cierre, nunca podar el final.
+
+**El braceo se regenera sobre el ciclo completo.** Antes lo generé sobre 24
+fotogramas cuando creía que el periodo de las piernas era 20, así que los brazos
+no cerraban con ningún periodo (13-14° de error). Ahora se calcula desde la fase
+del muslo contrario muestreada en 1..N+1, de modo que hereda el periodo exacto
+de las piernas por construcción.
+
+### La aducción era distinta en cada brazo
+
+Los brazos se pegaban al cuerpo al arrancar las animaciones. La aducción en X
+del `upperarm` había quedado **asimétrica** en correr y andar, porque la tomé de
+la curva vieja de cada lado:
+
+| Acción | Aducción izq/der | Separación lateral |
+|---|---|---|
+| `A_Run` antes | −8,7° / −25,7° | 30,2° / **4,5°** |
+| `A_Walk` antes | −17,8° / −23,8° | 19,3° / **4,2°** |
+
+Ahora es **−14° en los dos lados y en las seis acciones**, y de paso más abierta
+que los −22° anteriores: el idle pasa de 12° a **20°** de separación, simétrico.
+
+### El salto, partido en tres: despegue, vuelo y aterrizaje
+
+Con un solo `A_Jump` de 1,96 s en un estado que reproduce en bucle, un vuelo
+lunar —que dura bastante más— repetía el clip entero varias veces. El reparto
+en tres estados es lo que arregla eso: el vuelo se alarga por sí solo porque es
+el único que va en bucle.
+
+Los cortes salen de la curva de la pelvis de `A_Jump`, no de ojo:
+
+| Fotogramas | Qué pasa | Va a |
+|---|---|---|
+| 1-7 | la pelvis baja de 96 a 80: agachada previa | **se descarta** |
+| 8-16 | sube de 86 a 108: impulso | `A_JumpStart`, 0,33 s |
+| 17-24 | se queda en 97-96, rodilla a −72: vuelo | base de `A_JumpLoop` (ver «El bucle de vuelo rebobinaba») |
+| 25-48 | estira, encaja a 81 y se recupera | `A_JumpLand`, 0,96 s |
+
+**La agachada previa se descarta a propósito.** El salto entra en el estado por
+`bIsFalling`, que ya es cierto cuando el personaje ha despegado, así que esos
+siete fotogramas se habrían reproducido en el aire: el personaje se agacharía
+mientras sube.
+
+Los empalmes están medidos, no supuestos:
+
+| Empalme | Diferencia |
+|---|---|
+| El bucle consigo mismo | **0,00°** |
+| Despegue → vuelo | 3,96° (un paso normal) |
+| Vuelo → aterrizaje | 2,32° |
+| Aterrizaje → idle | 2,00° |
+
+**`bLoopAnimation` va a `false` en despegue y aterrizaje.** Es el valor por
+defecto del `SequencePlayer` el que hacía que el salto se repitiera; sin
+tocarlo, partir el clip no habría servido de nada.
+
+La salida del despegue usa el getter de transición
+`TimeRemainingRatio` (`< 0.2`), que es lo que la documentación de Epic ofrece
+para encadenar un clip de una sola pasada con uno en bucle. Las dos salidas del
+despegue llevan **prioridad**: aterrizar (`PriorityOrder` 0) gana a pasar al
+vuelo, para que un salto corto no se quede colgado en el bucle.
+
+| Transición | Regla | Mezcla |
+|---|---|---|
+| Idle/Walk/Run → JumpStart | `bIsFalling` | 0,1 s |
+| JumpStart → JumpLand | no `bIsFalling` (prioridad 0) | 0,1 s |
+| JumpStart → JumpLoop | `TimeRemainingRatio < 0,2` | 0,1 s |
+| JumpLoop → JumpLand | no `bIsFalling` | 0,12 s |
+| JumpLand → JumpStart | `bIsFalling` (prioridad 0) | 0,1 s |
+| JumpLand → Walk | ratio < 0,25 y `Speed > 10` | 0,15 s |
+
+### Las animaciones viven en una carpeta por estado
+
+`Animations/` ya no es una lista plana: hay una subcarpeta por bloque de la
+máquina de estados, porque van a entrar muchas más secuencias y mezclarlas en
+un solo sitio se vuelve inmanejable.
+
+```
+Animations/
+  Locomotion/   A_Astronaut_Idle, _Walk, _Run
+  Jump/         A_Astronaut_JumpStart, _JumpLoop, _JumpLand, _Jump
+  Crouch/       A_Astronaut_Crouch, _CrouchIdle
+```
+
+`A_Astronaut_Jump`, el clip entero de 48 fotogramas, se queda en `Jump/` como
+**fuente de los tres cortes**; la máquina de estados ya no lo usa.
+
+**El movimiento se hace con `EditorAssetLibrary.rename_asset`**, que arrastra
+las referencias: las siete rutas del `SequencePlayer` del AnimBP se
+reescribieron solas y se comprobó leyéndolas después. Las rutas van en formato
+`paquete.objeto` en origen y destino, como todo `Move` por MCP.
+
+**Al reimportar hay que apuntar a la subcarpeta.** El `destination_path` de la
+tarea de import es ahora `Animations/<grupo>`; con la ruta vieja el import
+crearía duplicados sueltos en la raíz en vez de reemplazar.
+
+**El registro de assets va con retraso tras mover carpetas.** `list_assets` y
+`does_asset_exist` devolvieron vacío y falso durante un rato mientras
+`load_asset` sí resolvía los mismos paquetes. El disco manda: comprobar ahí
+antes de dar por rota una referencia.
+
+### El idle leía como pose A: el codo estaba recto
+
+Con los brazos ya simétricos, el idle seguía pareciendo una pose A. Medido en la
+secuencia importada, el culpable no era el hombro sino el codo: `lowerarm` a
+**7,1°**, es decir el brazo recto como un palo.
+
+| | Antes | Ahora |
+|---|---|---|
+| Flexión del codo (`lowerarm` Z) | 7,1° | **34,8°** |
+| Separación lateral del brazo | 20° | 14,5° |
+| Mano por delante de la pelvis | 4,9 cm | 4,2 cm |
+
+**Flexionar el codo sin más echa las manos al abdomen.** Con 25° de codo las
+manos se iban a 18,2 cm por delante, que es justo el defecto corregido antes.
+La solución lleva las dos cosas juntas: **codo 22° y hombro 14° hacia atrás**
+(eje Z del `upperarm`, espejado por lado), que deja el codo claramente
+flexionado y la mano a 4,2 cm, junto a la cadera.
+
+En el salto solo se fija el codo: el balanceo del brazo se conserva, porque
+poner también un hombro constante borraría la animación de los brazos.
+| JumpLand → Idle | ratio < 0,25 y `Speed <= 10` | 0,15 s |
+
+### Andar y correr son un BlendSpace, no dos estados
+
+`Walk` y `Run` han desaparecido como estados. En su lugar hay uno solo,
+`Moving`, con un `BlendSpacePlayer` que reproduce
+`BS_Astronaut_Locomotion` alimentado por la variable `Speed`.
+
+El motivo no es la elegancia: con umbrales, una velocidad que oscile alrededor
+del umbral hace entrar y salir del estado `Run` continuamente, que es un
+parpadeo. Mezclando no hay salto de clip en ningun punto, sino una mezcla real.
+
+| Eje `Speed` | Qué se reproduce |
+|---|---|
+| 0 | idle puro |
+| 50 | 52% idle + 48% andar |
+| 105 | andar puro |
+| 200 | **51% andar + 49% correr** |
+| 300 | correr puro |
+
+Los pesos están comprobados con `GetSampleWeightsAtPosition`, no supuestos.
+
+**Las muestras no están puestas a ojo: son la velocidad que cada clip
+representa de verdad.** Medida la separación máxima entre pies y dividida por
+la duración del ciclo:
+
+| Clip | Zancada | Ciclo | Velocidad que representa |
+|---|---|---|---|
+| `A_Walk` | 70,2 cm | 1,33 s | **105 cm/s** |
+| `A_Run` | 72,9 cm | 1,00 s | **146 cm/s** |
+
+Por eso `A_Walk` va en 105: a esa velocidad el pie pisa donde toca y no patina
+nada. Nótese que la zancada de correr (72,9) apenas supera la de andar (70,2):
+ese clip es «correr» sobre todo por cadencia, no por amplitud.
+
+### MaxWalkSpeed bajó de 600 a 300
+
+El personaje corría a **600 cm/s** cuando el clip de correr representa 146: los
+pies patinaban cuatro veces. El BlendSpace no arregla eso — sólo quita el salto
+entre clips —, así que se bajó la velocidad del propio personaje.
+
+| | Antes | Ahora |
+|---|---|---|
+| `MaxWalkSpeed` | 600 | **300** |
+| `MaxWalkSpeedCrouched` | 300 | **150** |
+
+Cambiado en `BP_ThirdPersonCharacter` y en `BP_Astronaut`, para que los dos
+coincidan. A 300 el patinaje queda en 2×, que a ojo no se nota; llevarlo a 146
+habría dejado al personaje demasiado lento para jugar.
+
+De paso se arregla un sinsentido: el umbral viejo de `Run` estaba en 300, que
+era **exactamente `MaxWalkSpeedCrouched`**. El personaje se pasaba media barra
+de velocidad en «andar» y sólo el último tramo corriendo.
+
+### El bucle de vuelo rebobinaba y cabeceaba
+
+En PIE, al quedarse en el aire la animación daba un tirón y repetía un pequeño
+cabeceo. Eran dos fallos sumados, los dos medidos en el clip, no deducidos:
+
+- **El fotograma 9 era copia exacta del 1** y se exportaron los nueve, así que
+  Unreal sostenía esa pose dos fotogramas en cada vuelta: un tirón cada 0,33 s.
+- **El clip no era un ciclo.** Eran los fotogramas 17-24 de `A_Jump`, un tramo
+  de movimiento continuo en el que la pelvis sigue asentándose. Forzarle una
+  clave de cierre igual al fotograma 1 lo hacía **rebobinar**: `spine_01`
+  recorría 3,87°, la pelvis 4,65°, y la cabeza volvía de golpe a −0,62°. Eso era
+  el cabeceo.
+
+La lección es distinta de la del ciclo de carrera: **ahí faltaba la clave de
+cierre; aquí el tramo no era cíclico de origen y ninguna clave lo arregla.**
+Un trozo de una curva que avanza no se convierte en bucle cerrándolo a la fuerza.
+
+`A_JumpLoop` se ha rehecho como **pose sostenida con respiración**: se toma la
+pose de vuelo ya asentada (fotograma 21 de `A_Jump`) como base constante y se le
+suma un seno sobre `spine_01` (±2°), `spine_02` (±1°) y `head` (±1,2°). El seno
+**cierra por construcción**, porque `sin(2π) = sin(0)`:
+
+| | Resultado |
+|---|---|
+| Fotogramas exportados | 16 (0,625 s), sin duplicado |
+| Salto del último fotograma al primero | 0,765° |
+| Paso normal entre fotogramas | **0,765°** |
+
+Que el salto al cerrar sea **idéntico** a un paso normal es la definición de un
+bucle limpio, y aquí sale gratis: un seno muestreado en N puntos envuelve con
+exactamente un paso.
+
 ## Cabos sueltos conocidos
 
-- **El acople `HelmetSocket` está sin verificar.** Se creó en el hueso `head` con
-  transformación cero, que es lo correcto si el casco hereda la orientación del hueso
-  tal cual. Pero ese hueso lleva 92,6 grados propios de rotación, así que el casco
-  puede salir girado al montarlo. Falta mirarlo en el visor y, si hace falta,
-  compensarlo con `SetSocketTransform`.
+- **El BlendSpace no se ha ajustado jugando.** Las muestras estan en 0, 105 y
+  300 por medicion de la zancada, pero nadie ha comprobado en PIE que la
+  transicion de andar a correr caiga donde apetece, ni que 300 cm/s se sienta
+  bien como velocidad maxima.
+- **Queda un 2x de patinaje a velocidad maxima.** El clip de correr representa
+  146 cm/s y `MaxWalkSpeed` esta en 300. Se asumio a proposito; si molesta, la
+  salida es `Axis To Scale Animation` o rehacer las zancadas mas largas.
+- **El despegue no tiene anticipacion.** `A_JumpStart` empieza en el impulso
+  porque los siete fotogramas de agachada previa de `A_Jump` se reproducian ya
+  en el aire. Una agachada de verdad hay que dispararla antes de saltar, desde
+  el input, no desde `bIsFalling`.
 - **El casco usa dos materiales, no ocho.** Tornillos, aro y foco comparten el negro
   mate de la carcasa, así que no tienen brillo metálico propio todavía.
 
@@ -474,25 +1068,54 @@ un "inventario de cofre" aparte que pueda divergir.
 **Un solo widget de casilla sirve a los dos inventarios.** `WBP_InventorySlot`
 tiene `InvPropio`: vacío significa la mochila del peón, relleno significa el
 cofre abierto. `OnDrop` compara el inventario de origen con el de destino y
-llama a `MoveSlot` si son el mismo y a `TransferSlotTo` si son distintos.
+llama a `MoveSlot` si son el mismo y a `TransferSlotToIndex` si son distintos.
 
 Tampoco hace falta suscribirse al cofre: `RefrescarInventario` termina llamando
 a `RefrescarCofre`, y cualquier transferencia hace que la mochila emita
 `OnInventoryUpdated`, así que las dos rejillas se repintan juntas.
 
-Tres cofres en `L_TestSandbox`, 16 casillas cada uno:
+**Cada caja guarda lo que su tamaño hace creíble.** El taller no puede tener la
+misma capacidad que un botiquín:
 
-| Cofre | Semilla | Botín |
-|---|---|---|
-| Caja de repuestos | 1101 | Chatarra 4, Helio-3 6 |
-| Caja de enfermería | 2077 | Chatarra 2, Helio-3 7, Placa 3, Celda 2 |
-| Caja de suministros | 0 | cambia cada partida |
+| Cofre | Casillas | Escala | Semilla | Botín |
+|---|---|---|---|---|
+| Caja de repuestos | **24** | 0,95 | 1101 | Chatarra 4, Helio-3 6 |
+| Caja de suministros | **16** | 0,84 | 0 | cambia cada partida |
+| Caja de enfermería | **8** | 0,62 | 2077 | Chatarra 2, Helio-3 7, Placa 3, Celda 2 |
+
+Para esto hubo que cambiar `NumSlots` de `EditDefaultsOnly` a **`EditAnywhere`**:
+con `EditDefaultsOnly` la capacidad era de la clase, así que tres cajas del mismo
+Blueprint no podían diferir sin crear tres Blueprints para cambiar un número.
+Python lo dice claro al intentarlo: *«cannot be edited on instances»*.
+
+**Un cofre vacío sigue abriéndose.** `bHideWhenEmpty` pasó a `false` por defecto:
+un cofre también sirve para guardar, así que vaciarlo no puede dejarlo cerrado
+para siempre. Queda para montones de botín de un solo uso, que sí conviene que
+dejen de ofrecerse al recogerlos. Vacío, el aviso dice «Guardar en {nombre}» en
+vez de «Abrir».
+
+**El panel se cierra solo al salir del radio.** El C++ quita el cofre de la lista
+de candidatos al salir del overlap, pero no sabe nada de widgets: cerrar el panel
+es del Blueprint, igual que abrirlo. `BP_StorageContainer` escucha
+`OnComponentEndOverlap` y, solo si el panel abierto es el de **ese** cofre, llama
+a `ToggleInventario`. Sin eso el panel se quedaba en pantalla a medio mapa de
+distancia.
+
+**El cofre se elige por dónde miras, no por quién está más cerca.**
+`GetBestInteractable` usa `GetActorEyesViewPoint` — virtual, y en un peón poseído
+devuelve ya la rotación del controlador, que es lo correcto con cámara en tercera
+persona, donde el cuerpo mira hacia donde te mueves y no hacia donde apuntas. Un
+candidato mirado (coseno ≥ `ViewDotThreshold`, 0,75 ≈ 41° a cada lado) gana a uno
+que no lo está aunque esté más lejos; por debajo de `AlwaysReachDistance`
+(150 cm) cuenta aunque no lo mires, que es el «o estás pegado a él» de Minecraft.
+El radio de la esfera del cofre subió de 220 a **320 cm**.
 
 | Caso probado en PIE | Resultado |
 |---|---|
-| Abrir con `Interact` | Panel del cofre visible, 16 celdas, nombre y peso |
+| Capacidad de las tres cajas | **24, 8 y 16** casillas |
 | Cofre → mochila | Helio-3 x7 sale del cofre y entra en la mochila |
 | Mochila → cofre | Regolito x15 sale de la mochila y entra en el cofre |
+| Tirar un Moscovio | Sale a escala **0,60** con `MI_Pickup_Moscovio`, no gris |
 
 ### Barra rápida
 Son las **primeras 9 casillas del propio inventario**, no un array aparte. Por eso

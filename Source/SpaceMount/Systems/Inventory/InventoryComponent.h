@@ -147,6 +147,39 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory|Transferencia")
 	int32 TransferAllTo(UInventoryComponent* Target);
 
+	/**
+	 * Como TransferSlotTo, pero a una casilla CONCRETA del destino: es lo que
+	 * hace falta para arrastrar del cofre a la ranura 5 de la barra y que caiga
+	 * ahi, y no donde AddItem decida.
+	 *
+	 * Mismas reglas que MoveSlot dentro de un inventario: misma pila, apila lo
+	 * que quepa; destino vacio, la ocupa; distinto item, las intercambia (solo
+	 * si se mueve la pila entera, un intercambio a medias no significa nada).
+	 *
+	 * @return unidades realmente transferidas.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory|Transferencia")
+	int32 TransferSlotToIndex(UInventoryComponent* Target, int32 SlotIndex, int32 TargetIndex, int32 Amount = -1);
+
+	// --- Casilla marcada: el clic en la rejilla -----------------------------
+	//
+	// Marcar NO es empunar. La barra rapida dice que llevas en la mano
+	// (SelectedHotbarSlot); esto dice sobre que casilla va a actuar la siguiente
+	// tecla, que es lo que hacia falta para ver cual del cofre estas cogiendo.
+	// Vive en el inventario y no en el widget para que sobreviva a cada
+	// repintado de la rejilla, que destruye y recrea las celdas.
+
+	/** Casilla marcada, o INDEX_NONE si ninguna o si la marcada ya se vacio. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventory|Marcada")
+	int32 GetMarkedSlot() const;
+
+	/** Marca una casilla. Fuera de rango o vacia equivale a desmarcar. */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory|Marcada")
+	void SetMarkedSlot(int32 Index);
+
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory|Marcada")
+	void ClearMarkedSlot();
+
 	// --- Barra rapida ------------------------------------------------------
 	//
 	// Son las primeras HotbarSize casillas del propio inventario, no un array
@@ -182,8 +215,15 @@ protected:
 	virtual void BeginPlay() override;
 	//~ End UActorComponent Interface
 
-	/** Numero de casillas del contenedor. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Inventory", meta = (ClampMin = "1", UIMin = "1"))
+	/**
+	 * Numero de casillas del contenedor.
+	 *
+	 * EditAnywhere y no EditDefaultsOnly: el cofre del taller y el botiquin de
+	 * la enfermeria son el mismo Blueprint y guardan cantidades distintas, asi
+	 * que la capacidad es del actor colocado, no de la clase. Tres subclases
+	 * solo para cambiar un numero serian tres assets que mantener.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Inventory", meta = (ClampMin = "1", UIMin = "1"))
 	int32 NumSlots = 40;
 
 	/** Items con los que arranca. Se reparten en BeginPlay respetando MaxStack. */
@@ -207,9 +247,16 @@ private:
 	UPROPERTY(Transient)
 	int32 SelectedHotbarSlot = 0;
 
+	/** Casilla marcada por el clic en la rejilla, o INDEX_NONE. */
+	UPROPERTY(Transient)
+	int32 MarkedSlot = INDEX_NONE;
+
 	/** Estado de runtime. Longitud fija = NumSlots; las vacias tienen Item == nullptr. */
 	UPROPERTY(Transient)
 	TArray<FInventorySlot> Slots;
 
 	int32 FindFirstEmptySlot() const;
+
+	/** Si Item ya esta en alguna casilla distinta de IgnoreIndex. Para la regla de bUnique. */
+	bool HasItemInstance(const UItemDataAsset* Item, int32 IgnoreIndex) const;
 };

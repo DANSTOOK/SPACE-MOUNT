@@ -510,3 +510,159 @@ APickupActorBase* UInventoryComponent::DropSlotToWorld(int32 SlotIndex)
 	OnInventoryUpdated.Broadcast();
 	return Pickup;
 }
+
+// ---------------------------------------------------------------------------
+// Traspaso a una casilla concreta y casilla marcada
+// ---------------------------------------------------------------------------
+
+bool UInventoryComponent::HasItemInstance(const UItemDataAsset* Item, int32 IgnoreIndex) const
+{
+	if (Item == nullptr)
+	{
+		return false;
+	}
+
+	for (int32 Index = 0; Index < Slots.Num(); ++Index)
+	{
+		if (Index != IgnoreIndex && !Slots[Index].IsEmpty() && Slots[Index].Item == Item)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+int32 UInventoryComponent::TransferSlotToIndex(UInventoryComponent* Target, int32 SlotIndex, int32 TargetIndex, int32 Amount)
+{
+	if (Target == nullptr || Target == this || !Slots.IsValidIndex(SlotIndex) || Slots[SlotIndex].IsEmpty())
+	{
+		return 0;
+	}
+
+	// Sin casilla concreta valida se cae al reparto normal, que es lo que hacen
+	// "coger todo" y los botones: asi el que llama no tiene dos caminos.
+	if (!Target->Slots.IsValidIndex(TargetIndex))
+	{
+		return TransferSlotTo(Target, SlotIndex, Amount);
+	}
+
+	FInventorySlot& Source = Slots[SlotIndex];
+	FInventorySlot& Dest = Target->Slots[TargetIndex];
+
+	UItemDataAsset* const Item = Source.Item;
+	if (Item == nullptr)
+	{
+		return 0;
+	}
+
+	const int32 MaxStack = FMath::Max(1, Item->MaxStack);
+	const int32 Wanted = (Amount < 0) ? Source.Quantity : FMath::Min(Amount, Source.Quantity);
+	if (Wanted <= 0)
+	{
+		return 0;
+	}
+
+	// Distinto item en el destino: intercambio. Solo con la pila entera, porque
+	// media pila intercambiada no significa nada.
+	if (!Dest.IsEmpty() && Dest.Item != Item)
+	{
+		if (Wanted < Source.Quantity)
+		{
+			return 0;
+		}
+		// Ninguno de los dos puede acabar duplicado si es unico.
+		if (Item->bUnique && Target->HasItemInstance(Item, TargetIndex))
+		{
+			return 0;
+		}
+		if (Dest.Item->bUnique && HasItemInstance(Dest.Item, SlotIndex))
+		{
+			return 0;
+		}
+
+		UItemDataAsset* const Entrante = Dest.Item;
+		const int32 CantidadEntrante = Dest.Quantity;
+		const int32 CantidadSaliente = Source.Quantity;
+
+		const FInventorySlot Temp = Dest;
+		Dest = Source;
+		Source = Temp;
+
+		Target->OnItemRemoved.Broadcast(Entrante, CantidadEntrante);
+		Target->OnItemAdded.Broadcast(Item, CantidadSaliente);
+		Target->OnInventoryUpdated.Broadcast();
+		OnItemRemoved.Broadcast(Item, CantidadSaliente);
+		OnItemAdded.Broadcast(Entrante, CantidadEntrante);
+		OnInventoryUpdated.Broadcast();
+		return CantidadSaliente;
+	}
+
+	int32 Moved = 0;
+
+	if (!Dest.IsEmpty())
+	{
+		// Misma pila: apilar lo que quepa y dejar el sobrante en origen.
+		Moved = FMath::Min(Wanted, FMath::Max(0, MaxStack - Dest.Quantity));
+		if (Moved <= 0)
+		{
+			return 0;
+		}
+		Dest.Quantity += Moved;
+	}
+	else
+	{
+		if (Item->bUnique && Target->HasItemInstance(Item, INDEX_NONE))
+		{
+			return 0;
+		}
+		Moved = Item->bUnique ? 1 : FMath::Min(Wanted, MaxStack);
+		Dest.Item = Item;
+		Dest.Quantity = Moved;
+	}
+
+	Source.Quantity -= Moved;
+	if (Source.Quantity <= 0)
+	{
+		Source.Clear();
+	}
+
+	Target->OnItemAdded.Broadcast(Item, Moved);
+	Target->OnInventoryUpdated.Broadcast();
+	OnItemRemoved.Broadcast(Item, Moved);
+	OnInventoryUpdated.Broadcast();
+	return Moved;
+}
+
+int32 UInventoryComponent::GetMarkedSlot() const
+{
+	// Una casilla que se vacio deja de estar marcada sola: asi nadie tiene que
+	// acordarse de desmarcar despues de cada traspaso.
+	if (!Slots.IsValidIndex(MarkedSlot) || Slots[MarkedSlot].IsEmpty())
+	{
+		return INDEX_NONE;
+	}
+	return MarkedSlot;
+}
+
+void UInventoryComponent::SetMarkedSlot(int32 Index)
+{
+	const int32 Wanted = (Slots.IsValidIndex(Index) && !Slots[Index].IsEmpty()) ? Index : INDEX_NONE;
+	if (Wanted == MarkedSlot)
+	{
+		return;
+	}
+
+	MarkedSlot = Wanted;
+	OnInventoryUpdated.Broadcast();
+}
+
+void UInventoryComponent::ClearMarkedSlot()
+{
+	if (MarkedSlot == INDEX_NONE)
+	{
+		return;
+	}
+
+	MarkedSlot = INDEX_NONE;
+	OnInventoryUpdated.Broadcast();
+}

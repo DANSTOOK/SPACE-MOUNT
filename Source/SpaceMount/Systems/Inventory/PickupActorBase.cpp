@@ -5,6 +5,8 @@
 #include "Systems/Inventory/InventoryComponent.h"
 #include "Core/InteractorComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
 #include "Components/SphereComponent.h"
 #include "GameFramework/Pawn.h"
 
@@ -34,6 +36,8 @@ APickupActorBase::APickupActorBase()
 void APickupActorBase::BeginPlay()
 {
 	Super::BeginPlay();
+
+	ApplyItemVisuals();
 
 	InteractionSphere->OnComponentBeginOverlap.AddDynamic(this, &APickupActorBase::HandleSphereBeginOverlap);
 	InteractionSphere->OnComponentEndOverlap.AddDynamic(this, &APickupActorBase::HandleSphereEndOverlap);
@@ -69,6 +73,7 @@ void APickupActorBase::InitializePickup(UItemDataAsset* InItemData, int32 InQuan
 {
 	ItemData = InItemData;
 	Quantity = FMath::Max(1, InQuantity);
+	ApplyItemVisuals();
 	BP_OnQuantityChanged(Quantity);
 }
 
@@ -176,6 +181,39 @@ void APickupActorBase::HandleSphereEndOverlap(UPrimitiveComponent* OverlappedCom
 	}
 
 	RegisteredInteractors.Remove(OtherActor);
+}
+
+void APickupActorBase::ApplyItemVisuals()
+{
+	if (ItemData == nullptr || MeshComponent == nullptr)
+	{
+		return;
+	}
+
+	// Carga sincrona a proposito. Son soft refs para no cargar el catalogo
+	// entero al arrancar, pero cuando el pickup ya existe su aspecto hace
+	// falta en ese mismo fotograma, no un rato despues.
+	if (!ItemData->WorldMesh.IsNull())
+	{
+		if (UStaticMesh* const Mesh = ItemData->WorldMesh.LoadSynchronous())
+		{
+			MeshComponent->SetStaticMesh(Mesh);
+		}
+	}
+
+	if (!ItemData->WorldMaterial.IsNull())
+	{
+		if (UMaterialInterface* const Material = ItemData->WorldMaterial.LoadSynchronous())
+		{
+			// Todas las ranuras: una malla puede traer varias, y las que no se
+			// pintan se quedan con el cuadriculado por defecto del motor.
+			const int32 Slots = FMath::Max(1, MeshComponent->GetNumMaterials());
+			for (int32 Index = 0; Index < Slots; ++Index)
+			{
+				MeshComponent->SetMaterial(Index, Material);
+			}
+		}
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

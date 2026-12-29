@@ -109,9 +109,15 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Container")
 	int32 LootSeed = 0;
 
-	/** Un cofre vacio deja de ofrecer interaccion. */
+	/**
+	 * Un cofre vacio deja de ofrecer interaccion.
+	 *
+	 * Por defecto NO: un cofre tambien sirve para guardar, asi que vaciarlo no
+	 * puede dejarlo cerrado para siempre. Esto es para montones de botin de un
+	 * solo uso, que si conviene que dejen de ofrecerse al recogerlos.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Container")
-	bool bHideWhenEmpty = true;
+	bool bHideWhenEmpty = false;
 
 private:
 	/** Reparte LootTable en el inventario del cofre. */
