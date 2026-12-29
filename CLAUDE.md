@@ -102,11 +102,43 @@ Al abrirse, el menú libera el ratón (`bShowMouseCursor` y
 tener en cuenta: con el ratón libre el visor de PIE pierde el foco, así que el
 comando `shot` captura el visor del editor en vez de la partida.
 
+### Arrastrar y partir pilas
+
+La casilla se arrastra con el botón izquierdo y se parte por la mitad con el
+derecho. Las dos cosas viven en `WBP_InventorySlot`, no en el menú: la celda
+sabe arrastrarse y sabe recibir, y el menú solo las coloca.
+
+- **La carga útil del arrastre es la propia casilla de origen.** Al soltar, el
+  destino lee su `MiIndice` y llama a `MoveSlot`. No se pasa el ítem ni la
+  cantidad: el C++ ya decide si fusiona, intercambia o no toca nada.
+- **El fantasma bajo el ratón es un clon de la casilla** rellenado con los
+  mismos datos, así que se ve exactamente lo que se está moviendo.
+- **El botón derecho parte la pila por la mitad** (`SplitSlot` con
+  `Cantidad / 2`). Repetir baja 40-20-10-5-2-1, que da cualquier cantidad sin
+  pedir un número por teclado.
+
+Dos cosas que costaron encontrar y conviene no volver a pisar:
+
+- **El `UserWidget` de la casilla tenía `SelfHitTestInvisible`.** Con eso sus
+  eventos de ratón (`OnMouseButtonDown`, `OnDragDetected`, `OnDrop`) no se
+  disparan nunca, aunque los hijos sí se vean. Tiene que ser `Visible`.
+- **El pin `DragKey` de `DetectDragIfPressed` nace vacío.** En el editor el nodo
+  aparece con el botón izquierdo puesto, pero creado por código llega sin tecla
+  y el arrastre no arranca jamás. Hay que escribir `"LeftMouseButton"` a mano.
+
+Verificado en PIE con arrastres de ratón de verdad, no llamando al C++:
+
+| Caso | Resultado |
+|---|---|
+| Mover a casilla vacía | Helio-3 x24 de la casilla 0 a la 20 |
+| Fusionar | 10 sobre 14 del mismo ítem → **24 en una casilla** |
+| Intercambiar | Chatarra y regolito cambian de sitio |
+| Partir con botón derecho | 24 → **12 y 12** |
+
 ### Lo que falta en la mochila
 
-- Arrastrar casillas con el ratón, partir pilas indicando cantidad, y una casilla
-  de descarte (y soltar arrastrando fuera del menú). `DropSlot` ya existe en C++
-  sin usar; partir una pila pedirá una función nueva.
+- Casilla de descarte y soltar arrastrando fuera del menú. `DropSlot` ya existe
+  en C++ sin usar.
 - No hay iconos: las celdas son texto.
 - No hay límite de peso: `GetTotalWeight` informa, pero nada lo usa para frenar.
 

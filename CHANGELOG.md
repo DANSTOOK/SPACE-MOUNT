@@ -36,11 +36,31 @@ Para volver a cualquier versión etiquetada, mira la sección *Rollback* de esa 
   pistola. `CycleHotbarSlot` corrige el signo del módulo, porque en C++ `-1 % 9`
   da `-1` y no `8`.
 
+### Añadido (arrastrar y soltar, verificado en PIE)
+- **Arrastrar casillas con el ratón.** La carga útil es la casilla de origen; el
+  destino lee su `MiIndice` y llama a `MoveSlot`, que ya sabía fusionar,
+  intercambiar y rechazar. Bajo el ratón viaja un clon de la casilla como
+  fantasma. Probado con arrastres reales: mover a hueco vacío, fusionar 10 sobre
+  14 en una sola casilla de 24, e intercambiar dos ítems distintos.
+- **Partir pilas con el botón derecho**, por la mitad (`SplitSlot`). Repetir baja
+  40-20-10-5-2-1 y da cualquier cantidad sin teclear un número. 24 → 12 y 12.
+
+### Corregido
+- **Las casillas no recibían nada del ratón.** El `UserWidget` de
+  `WBP_InventorySlot` estaba en `SelfHitTestInvisible`, así que sus eventos de
+  ratón no se disparaban nunca y el clic se iba al visor del juego. Puesto a
+  `Visible`.
+- **El arrastre no arrancaba.** El pin `DragKey` de `DetectDragIfPressed` nace
+  vacío cuando el nodo se crea por código (en el editor aparece con el botón
+  izquierdo ya puesto). Escrito `"LeftMouseButton"` a mano.
+- **Los nombres se cortaban por los dos lados** y el `[E] cerrar` quedaba fuera
+  del panel. Letra de 8, texto que se parte en dos líneas, panel de 980x420 y
+  celdas que se estiran hasta llenar su hueco, así que las vacías miden igual
+  que las ocupadas.
+
 ### En curso
-- Arrastrar casillas con el ratón en la rejilla del inventario, partir pilas
-  indicando cantidad y casilla de descarte. El C++ que lo sostiene
-  (`MoveSlot`, `SplitSlot`, `TakeFromSlot`) ya está compilado y probado;
-  falta la parte de UMG.
+- Casilla de descarte y soltar arrastrando fuera del menú. `DropSlot` ya está
+  compilado y sin usar.
 
 ### Pendiente
 - Crear `DA_Luna` y enchufar la gravedad al GameMode, para borrar el
