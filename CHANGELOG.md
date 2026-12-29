@@ -20,21 +20,36 @@ Para volver a cualquier versión etiquetada, mira la sección *Rollback* de esa 
   `_Herramienta`, `_Artefacto`): el suelo del sandbox se lee de un vistazo sin
   tener que acercarse a leer el aviso.
 
-### Añadido (escrito, pendiente de compilar)
+### Añadido (cofres, descarte y barra rápida, verificado en PIE)
 - **Cofres y cajas con inventario propio** (`AStorageContainerBase`). Un actor con
   su propio `UInventoryComponent`: el mismo componente que lleva el jugador, con
   las mismas reglas de apilado, en vez de un inventario de cofre aparte que pudiera
   divergir. El cofre no abre la UI: emite `BP_OnOpened` y el Blueprint decide.
+  `BP_StorageContainer` busca el menú por clase, no casteando al personaje, así que
+  el cofre no sabe quién lo abre.
 - **`FContainerLootEntry` y tabla de loot**: ítem, cantidad mínima y máxima y
   probabilidad. Con `LootSeed` fijo un cofre da siempre lo mismo; con 0, cambia.
+  Tres cajas en `L_TestSandbox` con semillas 1101, 2077 y 0.
 - **`TransferSlotTo` y `TransferAllTo`** en `UInventoryComponent`. Preguntan antes
   de quitar: si en la mochila solo caben 3 de 10, se mueven 3 y los otros 7 se
-  quedan en el cofre. Nada desaparece por el camino.
+  quedan en el cofre. Nada desaparece por el camino. Probado en los dos sentidos:
+  Helio-3 x7 del cofre a la mochila y regolito x15 de la mochila al cofre.
+- **Un solo widget de casilla para los dos inventarios.** `InvPropio` vacío es la
+  mochila del peón, relleno es el cofre abierto; `OnDrop` llama a `MoveSlot` si
+  origen y destino son el mismo inventario y a `TransferSlotTo` si son distintos.
+- **Casilla TIRAR y soltar fuera del menú.** `DropSlotToWorld` vacía la casilla y
+  deja un `BP_Pickup_Base` delante del jugador, recogible otra vez: tirar no borra.
+  Si el actor no llega a generarse, la casilla no se toca. Probado: arrastrar a
+  TIRAR subió los pickups del mapa de 21 a 22, y soltar fuera del panel de 22 a 23.
 - **Barra rápida de 9 ranuras**, como la imagen de referencia. Son las primeras 9
   casillas del propio inventario, no un array aparte: así arrastrar un objeto a la
   barra es un `MoveSlot` normal y no hay dos sitios donde pueda estar la misma
   pistola. `CycleHotbarSlot` corrige el signo del módulo, porque en C++ `-1 % 9`
-  da `-1` y no `8`.
+  da `-1` y no `8`. Siempre visible, dentro y fuera del menú.
+- **Teclas 1-9 y rueda del ratón** para elegir ranura. Las nueve teclas comparten
+  una sola acción `IA_HotbarSlot` (Axis1D) con un modificador `Scalar` por dígito,
+  en vez de nueve acciones y nueve eventos para lo mismo. En la barra el clic
+  izquierdo elige en lugar de arrastrar, también sobre una ranura vacía.
 
 ### Añadido (arrastrar y soltar, verificado en PIE)
 - **Arrastrar casillas con el ratón.** La carga útil es la casilla de origen; el
@@ -57,10 +72,22 @@ Para volver a cualquier versión etiquetada, mira la sección *Rollback* de esa 
   del panel. Letra de 8, texto que se parte en dos líneas, panel de 980x420 y
   celdas que se estiran hasta llenar su hueco, así que las vacías miden igual
   que las ocupadas.
+- **El teclado no era el que decía la documentación.** `IA_Interact` estaba en
+  **E** y no en F, y `IA_Inventory` **no tenía ninguna tecla**: el menú no se
+  podía abrir con el teclado y el aviso "[F]" de la pantalla mentía. Ahora F
+  recoge y E abre la mochila, probado en PIE con pulsaciones de verdad.
+- **En UE 5.9 las teclas viven en `IMC_Default.DefaultKeyMappings`**, no en el
+  array `Mappings` heredado, que el editor ya no lee. Escribir en el array
+  equivocado no da error y simplemente no ata nada.
+- **El editor no estaba guardando los assets rastreados.** El atributo `lockable`
+  de `.gitattributes` los deja en solo lectura, y Unreal **no avisa**: dice que
+  guardó, el paquete sigue sucio en memoria y al cerrar se pierde. Los cofres,
+  la barra y el menú funcionaban en PIE sin estar en disco. Quitado `lockable`
+  de `.uasset`, `.umap` y `.blend`; el bloqueo pasa a ser acuerdo humano hasta
+  que se active el plugin de Git de Unreal. Explicado en `docs/VERSIONADO.md`.
 
 ### En curso
-- Casilla de descarte y soltar arrastrando fuera del menú. `DropSlot` ya está
-  compilado y sin usar.
+- Nada pendiente de la mochila. Lo siguiente es el Bloque 2.
 
 ### Pendiente
 - Crear `DA_Luna` y enchufar la gravedad al GameMode, para borrar el

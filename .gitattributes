@@ -16,15 +16,15 @@
 *.uproject text eol=lf
 
 # --- Assets de Unreal: binarios, por LFS y sin intentar fusionar ---
-*.uasset  filter=lfs diff=lfs merge=lfs -text lockable
-*.umap    filter=lfs diff=lfs merge=lfs -text lockable
+*.uasset  filter=lfs diff=lfs merge=lfs -text
+*.umap    filter=lfs diff=lfs merge=lfs -text
 *.ubulk   filter=lfs diff=lfs merge=lfs -text
 *.uexp    filter=lfs diff=lfs merge=lfs -text
 *.upk     filter=lfs diff=lfs merge=lfs -text
 *.udk     filter=lfs diff=lfs merge=lfs -text
 
 # --- Arte fuente ---
-*.blend   filter=lfs diff=lfs merge=lfs -text lockable
+*.blend   filter=lfs diff=lfs merge=lfs -text
 *.fbx     filter=lfs diff=lfs merge=lfs -text
 *.obj     filter=lfs diff=lfs merge=lfs -text
 *.glb     filter=lfs diff=lfs merge=lfs -text

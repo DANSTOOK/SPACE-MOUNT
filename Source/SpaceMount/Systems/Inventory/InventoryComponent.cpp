@@ -1,6 +1,9 @@
 // Space Mount - Systems/Inventory
 #include "Systems/Inventory/InventoryComponent.h"
 #include "Systems/Inventory/ItemDataAsset.h"
+#include "Systems/Inventory/PickupActorBase.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
 DEFINE_LOG_CATEGORY_STATIC(LogSpaceMountInventory, Log, All);
 UInventoryComponent::UInventoryComponent()
 {
@@ -460,4 +463,50 @@ UItemDataAsset* UInventoryComponent::GetSelectedItem() const
 int32 UInventoryComponent::GetSelectedQuantity() const
 {
 	return Slots.IsValidIndex(SelectedHotbarSlot) ? Slots[SelectedHotbarSlot].Quantity : 0;
+}
+
+APickupActorBase* UInventoryComponent::DropSlotToWorld(int32 SlotIndex)
+{
+	if (!Slots.IsValidIndex(SlotIndex) || Slots[SlotIndex].IsEmpty())
+	{
+		return nullptr;
+	}
+
+	AActor* Owner = GetOwner();
+	UWorld* World = GetWorld();
+	if (Owner == nullptr || World == nullptr || DropPickupClass == nullptr)
+	{
+		// Sin clase de pickup no hay donde dejarlo: mejor no tocar la casilla
+		// que vaciarla y perder el objeto.
+		UE_LOG(LogSpaceMountInventory, Warning,
+			TEXT("DropSlotToWorld: falta DropPickupClass en %s, la casilla %d se queda como esta."),
+			*GetNameSafe(Owner), SlotIndex);
+		return nullptr;
+	}
+
+	// Se mira lo que hay ANTES de vaciar, para poder dar marcha atras si el
+	// actor no llega a generarse.
+	UItemDataAsset* const Item = Slots[SlotIndex].Item;
+	const int32 Quantity = Slots[SlotIndex].Quantity;
+
+	const FVector Origin = Owner->GetActorLocation();
+	const FVector Destino = Origin + Owner->GetActorForwardVector() * DropDistance;
+
+	FActorSpawnParameters Params;
+	Params.Owner = Owner;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+
+	APickupActorBase* Pickup = World->SpawnActor<APickupActorBase>(
+		DropPickupClass, FTransform(Owner->GetActorRotation(), Destino), Params);
+	if (Pickup == nullptr)
+	{
+		return nullptr;
+	}
+
+	Pickup->InitializePickup(Item, Quantity);
+
+	Slots[SlotIndex].Clear();
+	OnItemRemoved.Broadcast(Item, Quantity);
+	OnInventoryUpdated.Broadcast();
+	return Pickup;
 }

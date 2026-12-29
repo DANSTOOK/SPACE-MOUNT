@@ -12,7 +12,7 @@ No se escribe lógica narrativa, cinemáticas ni misiones de los 3 capítulos to
 |---|---|---|
 | 1 | Inventario y loot | **Verificado en PIE, incluidos los casos limite** |
 | 1b | Gravedad por cuerpo celeste | C++ **compilado**; falta crear `DA_Luna` y enchufarlo al GameMode |
-| 1c | Cofres y barra rápida de 9 ranuras | C++ escrito, **sin compilar** |
+| 1c | Cofres y barra rápida de 9 ranuras | **Verificado en PIE**, teclas 1-9 y rueda incluidas |
 | 2 | Armas láser y daño | No empezado |
 | 3 | Crafteo | No empezado |
 
@@ -69,12 +69,29 @@ tecla. Si cambia el nombre o la cantidad, el aviso cambia sin tocar la UI.
 |---|---|
 | **F** | Interactuar / recoger (`IA_Interact`) |
 | **E** | Abrir y cerrar la mochila (`IA_Inventory`) |
+| **1**–**9** | Elegir ranura de la barra rápida (`IA_HotbarSlot`) |
+| **Rueda** | Pasar de ranura en ranura (`IA_HotbarCycle`) |
 | WASD | Mover |
 | Espacio | Saltar |
+
+**Las teclas viven en `IMC_Default.DefaultKeyMappings`, no en `Mappings`.** En
+UE 5.9 el `InputMappingContext` conserva un array `Mappings` heredado que el
+editor ya no lee: escribir ahí no da error y no ata ninguna tecla. Esto costó
+una ronda entera de pruebas con la barra sin responder.
+
+Hasta ahora la tabla de arriba decía F y E pero el asset tenía **`IA_Interact`
+en E** y **`IA_Inventory` sin tecla ninguna**: el menú no se podía abrir con el
+teclado y el aviso "[F]" mentía. Ya está corregido y probado en PIE.
+
+**Las nueve teclas comparten una sola acción.** `IA_HotbarSlot` es Axis1D y cada
+dígito lleva un modificador `Scalar` con su número, así que el valor que llega
+es 1..9 y el personaje solo resta uno. Nueve acciones separadas habrían sido
+nueve assets y nueve eventos para lo mismo.
 
 El aviso de recoger lleva la tecla **escrita a mano** en `WBP_InventoryTest`
 (`"[F]   {P}"`), igual que el `[E] cerrar` del menú. Si se remapea una acción
 hay que tocar esos dos textos; no se leen del `IMC_Default`.
+
 
 ## La mochila
 
@@ -135,12 +152,32 @@ Verificado en PIE con arrastres de ratón de verdad, no llamando al C++:
 | Intercambiar | Chatarra y regolito cambian de sitio |
 | Partir con botón derecho | 24 → **12 y 12** |
 
+### Tirar cosas
+
+La papelera es **una casilla más de la misma rejilla**, con `EsDescarte` puesto,
+en la fila de abajo. Al estar dentro de `SlotGrid`, el `ClearChildren` de cada
+refresco se la lleva y se vuelve a crear: nunca salen dos.
+
+**Nada se borra.** `DropSlotToWorld` vacía la casilla y genera un
+`BP_Pickup_Base` a 160 cm por delante del dueño, con el ítem y la cantidad que
+había, así que lo tirado se puede volver a recoger. Si falta `DropPickupClass`
+o el actor no llega a generarse, **la casilla no se toca**: mejor quedarse con
+el objeto que evaporarlo por un fallo al spawnear.
+
+Soltar **fuera del menú** hace lo mismo, por `OnDragCancelled`. Es la misma
+llamada, así que las dos formas de tirar no pueden divergir.
+
+| Caso | Resultado |
+|---|---|
+| Arrastrar a TIRAR | Helio-3 x24 sale de la mochila, pickups **21 → 22** |
+| Soltar fuera del panel | Chatarra x9 sale, pickups **22 → 23** |
+| Volver a recogerlo | Vuelve a la mochila con F |
+
 ### Lo que falta en la mochila
 
-- Casilla de descarte y soltar arrastrando fuera del menú. `DropSlot` ya existe
-  en C++ sin usar.
 - No hay iconos: las celdas son texto.
 - No hay límite de peso: `GetTotalWeight` informa, pero nada lo usa para frenar.
+- La rejilla se sale un poco por abajo del panel; es cosmético.
 
 ## Gravedad: una propiedad del cuerpo celeste, no del mapa
 
@@ -279,7 +316,116 @@ Art/Previews/   renders de referencia y turnarounds
 4. **Dos resoluciones por malla:** la de escultura/bake y la jugable decimada.
    Solo la jugable se exporta a Unreal.
 
+## El personaje: CH_Astronaut
+
+El protagonista vive en `Art/Working/CH_Astronaut.blend`. Nació de un FBX de Meshy
+(imagen a 3D) y de ahí en adelante todo es trabajo propio: retopo jugable, UV, bake
+de 2K, corrección de color, rig, animaciones y casco.
+
+| Dato | Valor |
+|---|---|
+| Altura | 1,758 m, pies en Z=0, centrado en X |
+| Cuerpo | 22.348 vértices / 45.000 tris, todo triángulos |
+| Casco | 21.740 tris, pieza aparte |
+| Texturas | 2048×2048: BaseColor, Normal, Roughness, Metallic |
+| Esqueleto | 27 huesos, nomenclatura de Unreal |
+
+**Las texturas no se pintan a mano: se calculan.** El atlas UV que dejó Meshy está
+fragmentado, así que no hay forma de encontrar "el pecho" mirando el mapa. El método
+que funciona es al revés: se eligen las caras por su posición en el modelo, se
+rasterizan a espacio de textura con coordenadas baricéntricas, y dentro de esa máscara
+se clasifica por color. Todo lo que se corrigió en el traje salió de ahí.
+
+### El rig
+
+Los huesos llevan los nombres de Unreal (`spine_01`, `clavicle_l`, `thigh_r`,
+`neck_01`, `ball_l`...) para que el IK Retargeter mapee las cadenas solo y el
+personaje pueda aprovechar animaciones del maniquí además de las suyas.
+
+- **La A-pose está horneada como pose de reposo.** No hay una T-pose oculta debajo.
+- Pesos: ningún vértice sin peso, máximo 4 influencias, sumas a 1,0.
+- La gravedad no sale de aquí: es del cuerpo celeste (ver más arriba).
+
+Un fallo que costó encontrar y conviene no repetir: el rig con pesos automáticos metía
+el brazo en el pecho (peso medio 0,519) y en la mochila (0,472), y la pose los
+deformaba. Se arregla desposando, limpiando pesos y volviendo a posar; quedó en 0,053
+y 0,002.
+
+### Las animaciones
+
+Seis acciones en el `.blend`, exportadas una por FBX a `Art/Export/`:
+
+| Acción | Frames | Bucle |
+|---|---|---|
+| `A_Idle` | 60 | sí |
+| `A_Walk` | 32 | sí, 2 pasos |
+| `A_Run` | 24 | sí, con fase de vuelo |
+| `A_Jump` | 48 | no |
+| `A_Crouch` | 16 | no, transición |
+| `A_CrouchIdle` | 60 | sí |
+
+Son de nivel greybox: la mecánica es correcta, el acabado no es de animador.
+
+**Los ejes de rotación se midieron, no se adivinaron.** Rotando cada hueso 30 grados y
+viendo adónde se movía su punta: en piernas y columna la flexión es **X**; en los
+brazos el balanceo es **Z**, y Z positivo lleva el brazo hacia atrás. El eje Y es el
+longitudinal del hueso y no mueve nada.
+
+**Los pies se plantaron midiendo, no a ojo.** Las poses a mano hundían el pie hasta
+6,8 cm bajo el suelo al caminar y 11,6 cm al aterrizar. La corrección mide el vértice
+más bajo en cada fotograma y compensa la altura de la pelvis, iterando hasta
+converger: quedan **±1,7 mm** en las fases de contacto. Lo que sube en correr y saltar
+es vuelo real, no error.
+
+### El casco
+
+Es una pieza **separada**, no parte de la malla del cuerpo, porque el personaje se lo
+quita en interiores. Se monta en un acople del hueso `head`, que en reposo está en
+**(0, −0,02, 1,52)** en metros; el origen del casco está en ese mismo punto, así que el
+acople va con transformación cero.
+
+- El visor deja pasar un **5%** de luz (alpha 0,95) y necesita material **traslúcido**
+  en Unreal; eso no viaja en el FBX.
+- En Blender son 60 objetos emparentados al hueso; para exportar se unen en uno solo
+  con 8 ranuras de material. El `.blend` guarda esa versión unida en la colección
+  oculta `EXPORT_casco`.
+- Los tornillos del marco van a 65,74 grados y el borde del cristal a 61,13: si se
+  acercan más, **atraviesan el visor**.
+### Ya está en Unreal
+
+Importado en `Content/SpaceMount/Characters/Astronaut/`:
+
+| Asset | Qué es |
+|---|---|
+| `SK_Astronaut` | malla esquelética, 1 ranura `MAT-astronaut_baked` |
+| `SK_Astronaut_Skeleton` | 27 huesos |
+| `SK_Astronaut_PhysicsAsset` | generado en el import |
+| `SM_AstronautHelmet` | el casco, 8 ranuras de material |
+| `Animations/A_Astronaut_*` | las seis secuencias |
+| `Textures/T_Astronaut_*` | las cuatro texturas |
+| `Materials/M_Astronaut_Body` | las cuatro texturas cableadas |
+| `Materials/M_Helmet_Black` | carcasa negra, rugosidad 0,46 |
+| `Materials/M_Helmet_Visor` | traslúcido, opacidad 0,95 |
+
+Tres cosas que costaron y conviene no repetir:
+
+- **Las rutas de `Move` y `Delete` necesitan el formato `paquete.objeto`.** Con
+  `/Game/.../Asset` devuelven `false` sin error; con `/Game/.../Asset.Asset` funcionan.
+- **Importar un FBX de solo esqueleto falla**: "no había nada que importar". Las
+  animaciones tienen que llevar la malla dentro, y luego se borra la malla duplicada
+  que el import crea junto a cada secuencia.
+- **Normal, Roughness y Metallic entran como color sRGB.** Hay que ponerles
+  `SRGB=false` y la compresión correcta (`TC_Normalmap` / `TC_Masks`) o el material
+  ni siquiera compila.
 ## Cabos sueltos conocidos
+
+- **El acople `HelmetSocket` está sin verificar.** Se creó en el hueso `head` con
+  transformación cero, que es lo correcto si el casco hereda la orientación del hueso
+  tal cual. Pero ese hueso lleva 92,6 grados propios de rotación, así que el casco
+  puede salir girado al montarlo. Falta mirarlo en el visor y, si hace falta,
+  compensarlo con `SetSocketTransform`.
+- **El casco usa dos materiales, no ocho.** Tornillos, aro y foco comparten el negro
+  mate de la carcasa, así que no tienen brillo metálico propio todavía.
 
 - **`BPDA_ItemBase` está huérfano.** Lo creé como espejo en Blueprint mientras el
   módulo C++ no compilaba. Los ítems reales son de la clase C++ `UItemDataAsset`,
@@ -289,11 +435,10 @@ Art/Previews/   renders de referencia y turnarounds
 - **`L_TestSandbox` sigue con `GlobalGravityZ = -162` escrito a mano.** Ya no hace
   falta: `UCelestialBodyDataAsset` y `ASpaceMountGameModeBase` están compilados.
   Falta crear `DA_Luna`, ponerlo en el GameMode y borrar ese valor suelto.
-- **Pendiente de compilar: cofres y barra rápida.** Son clases y propiedades
-  nuevas, así que el editor las ignora y hay que reiniciarlo tras compilar:
-  `FContainerLootEntry`, `AStorageContainerBase`, y en `UInventoryComponent`
-  `TransferSlotTo`, `TransferAllTo` y la barra rápida (`SetSelectedHotbarSlot`,
-  `CycleHotbarSlot`, `GetSelectedItem`, `OnHotbarSelectionChanged`).
+- **El mapa de arranque del editor sigue siendo `Lvl_ThirdPerson`.** Cada vez que
+  se reabre el editor hay que cargar `L_TestSandbox` a mano, y más de una prueba
+  ha dado un falso negativo por contar actores en el mapa equivocado. Es un
+  cambio de `DefaultEditorStartupMap` en `DefaultEngine.ini`.
 - **La carpeta `Contenido planetas pruebas` lleva espacios en el nombre.** Unreal
   los admite pero da guerra al cocinar y en línea de comandos. Hay además una
   carpeta gemela `Contenido_planetas_pruebas` con las caras del skybox ya
@@ -306,7 +451,7 @@ Art/Previews/   renders de referencia y turnarounds
 - **Las texturas de planeta son 8K.** Para greybox sobra con 2K o 4K; conviene
   bajarlas antes de que el repositorio pese de más.
 
-## Cofres y barra rápida (escrito, sin compilar)
+## Cofres y barra rápida (verificado en PIE)
 
 ### Cofres
 `AStorageContainerBase` es un actor con **su propio `UInventoryComponent`**: el
@@ -315,6 +460,9 @@ un "inventario de cofre" aparte que pueda divergir.
 
 - El cofre **no abre la UI**. Emite `BP_OnOpened` y el Blueprint decide qué
   widget mostrar, igual que el resto del inventario no sabe nada de UMG.
+- `BP_StorageContainer` busca el menú con `GetAllWidgetsOfClass` en vez de
+  castear al personaje: así el cofre no sabe quién lo abre y vale igual para un
+  NPC o un dron.
 - `TakeSlot`, `TakeAll` y `StoreSlot` pasan por `UInventoryComponent::TransferSlotTo`,
   que **pregunta antes de quitar**: si en la mochila solo caben 3 de 10, se mueven
   3 y los otros 7 se quedan en el cofre. Nada se evapora por el camino.
@@ -322,6 +470,29 @@ un "inventario de cofre" aparte que pueda divergir.
   probabilidad). Se tira una vez en `BeginPlay`. Con `LootSeed` distinto de 0 el
   cofre da siempre lo mismo; con 0, cambia cada partida.
 - Como el pickup, se registra solo en el `UInteractorComponent` por overlap.
+
+**Un solo widget de casilla sirve a los dos inventarios.** `WBP_InventorySlot`
+tiene `InvPropio`: vacío significa la mochila del peón, relleno significa el
+cofre abierto. `OnDrop` compara el inventario de origen con el de destino y
+llama a `MoveSlot` si son el mismo y a `TransferSlotTo` si son distintos.
+
+Tampoco hace falta suscribirse al cofre: `RefrescarInventario` termina llamando
+a `RefrescarCofre`, y cualquier transferencia hace que la mochila emita
+`OnInventoryUpdated`, así que las dos rejillas se repintan juntas.
+
+Tres cofres en `L_TestSandbox`, 16 casillas cada uno:
+
+| Cofre | Semilla | Botín |
+|---|---|---|
+| Caja de repuestos | 1101 | Chatarra 4, Helio-3 6 |
+| Caja de enfermería | 2077 | Chatarra 2, Helio-3 7, Placa 3, Celda 2 |
+| Caja de suministros | 0 | cambia cada partida |
+
+| Caso probado en PIE | Resultado |
+|---|---|
+| Abrir con `Interact` | Panel del cofre visible, 16 celdas, nombre y peso |
+| Cofre → mochila | Helio-3 x7 sale del cofre y entra en la mochila |
+| Mochila → cofre | Regolito x15 sale de la mochila y entra en el cofre |
 
 ### Barra rápida
 Son las **primeras 9 casillas del propio inventario**, no un array aparte. Por eso
@@ -331,3 +502,20 @@ pueda estar la misma pistola.
 `SelectedHotbarSlot` guarda la casilla empuñada y `OnHotbarSelectionChanged` avisa
 al HUD. `CycleHotbarSlot` corrige el signo del módulo a mano, porque en C++
 `-1 % 9` da `-1` y no `8`.
+
+La barra va en una `UniformGridPanel` de 9 columnas anclada abajo y al centro,
+siempre visible, dentro o fuera del menú. En la barra el **clic izquierdo elige**
+en vez de arrastrar (`EsBarra` lo decide en `OnMouseButtonDown`), y funciona
+también sobre una ranura vacía: empuñar la 4 vacía es ir con las manos libres.
+
+| Caso probado en PIE | Resultado |
+|---|---|
+| Clic en la 5ª ranura | Elegida 4, objeto = Celda de energía |
+| Teclas 3, 7, 9, 1 | Ranuras 2, 6, 8, 0 |
+| Tecla 8 | Ranura 7 |
+| Ciclar +1 y luego −9 | Vuelve a la misma ranura (la vuelta entera cierra) |
+
+### Lo que falta en los cofres y la barra
+- El objeto empuñado no se ve en la mano del personaje: la barra solo marca cuál
+  es. Eso entra con el Bloque 2, cuando haya arma que sostener.
+- No hay animación ni sonido al abrir el cofre; `BP_OnOpened` está libre para eso.

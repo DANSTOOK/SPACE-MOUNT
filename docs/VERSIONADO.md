@@ -11,21 +11,42 @@ sitios distintos y Git junta los dos. Un `.uasset` **no**. Es un binario opaco;
 si dos personas lo cambian a la vez, Git no puede mezclarlos y alguien pierde su
 trabajo entero.
 
-De ahí salen las dos reglas que no se negocian:
-
-1. **Un asset, una persona a la vez.** Antes de tocar un `.uasset` o un `.umap`,
-   bloquéalo. Al terminar, suéltalo.
-2. **Rama por tarea.** `main` siempre compila y siempre abre.
+De ahí salen dos reglas que no se negocian, y están abajo.
 
 ### Bloquear un asset
 
-`.gitattributes` ya marca los `.uasset`, `.umap` y `.blend` como `lockable`.
+**`lockable` está quitado a propósito, y no conviene devolverlo sin más.** Ese
+atributo deja los ficheros rastreados en **solo lectura** al clonar, y Unreal
+**no avisa cuando no puede guardar**: el editor dice que guardó, el asset sigue
+sucio en memoria y al cerrar se pierde todo. Aquí costó un buen rato de trabajo
+antes de notarlo, con el cofre y la barra rápida funcionando en PIE pero sin
+escribirse a disco.
+
+Si en el futuro se quiere bloqueo real, la forma correcta no es el atributo a
+secas: es activar el **plugin de Git de Unreal** (Revision Control dentro del
+editor), que pide el lock antes de dejarte editar y deja el fichero escribible.
+Hasta entonces, el acuerdo es humano:
+
+1. **Un asset, una persona a la vez.** Avisa antes de tocar un `.uasset` o un
+   `.umap` que ya esté en `main`.
+2. **Rama por tarea.** `main` siempre compila y siempre abre.
+
+Si aun así quieres bloquear uno suelto, LFS lo permite sin el atributo:
 
 ```bash
 git lfs lock   "Content/SpaceMount/UI/WBP_InventoryTest.uasset"
 git lfs locks                     # ver quién tiene qué bloqueado
 git lfs unlock "Content/SpaceMount/UI/WBP_InventoryTest.uasset"
 ```
+
+**Si el editor no guarda, mira primero los permisos:**
+
+```bash
+find Content \( -name '*.uasset' -o -name '*.umap' \) ! -writable
+```
+
+Si sale algo, `chmod u+w` sobre esa lista y vuelve a guardar en el editor antes
+de cerrarlo.
 
 Si alguien te bloqueó un asset que necesitas, háblalo. No lo fuerces.
 

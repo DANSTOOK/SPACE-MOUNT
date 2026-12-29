@@ -8,6 +8,7 @@
 #include "InventoryComponent.generated.h"
 
 class UItemDataAsset;
+class APickupActorBase;
 
 /** La UI se refresca con esto. Sin parametros: el widget relee GetSlots() bajo demanda. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnInventoryUpdated);
@@ -66,6 +67,14 @@ public:
 	/** Vacia una casilla concreta y devuelve lo que contenia. */
 	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory")
 	bool DropSlot(int32 SlotIndex, FInventorySlot& OutRemoved);
+
+	/**
+	 * Vacia la casilla y deja lo que tenia en el suelo, delante del propietario.
+	 * Devuelve el pickup creado, o nullptr si no se pudo: en ese caso la casilla
+	 * NO se toca, para que un fallo al generar el actor no evapore el objeto.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory")
+	APickupActorBase* DropSlotToWorld(int32 SlotIndex);
 
 	/**
 	 * Saca Amount unidades de una casilla sin vaciarla del todo.
@@ -180,6 +189,14 @@ protected:
 	/** Items con los que arranca. Se reparten en BeginPlay respetando MaxStack. */
 	UPROPERTY(EditDefaultsOnly, Category = "Space Mount|Inventory")
 	TArray<FInventorySlot> StartingItems;
+
+	/** Que actor se genera al tirar algo. Se asigna BP_Pickup_Base en el Blueprint. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Inventory|Tirar")
+	TSubclassOf<APickupActorBase> DropPickupClass;
+
+	/** A que distancia por delante del propietario cae lo que se tira, en cm. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Inventory|Tirar", meta = (ClampMin = "50.0", UIMin = "50.0"))
+	float DropDistance = 160.0f;
 
 private:
 
