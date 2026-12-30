@@ -123,12 +123,17 @@ int32 UInventoryComponent::AddItem(UItemDataAsset* Item, int32 Amount)
 		}
 	}
 	// Paso 2: abrir casillas nuevas con lo que quede.
+	int32 PrimeraCasillaNueva = INDEX_NONE;
 	while (Remaining > 0)
 	{
 		const int32 EmptyIndex = FindFirstEmptySlot();
 		if (EmptyIndex == INDEX_NONE)
 		{
 			break;
+		}
+		if (PrimeraCasillaNueva == INDEX_NONE)
+		{
+			PrimeraCasillaNueva = EmptyIndex;
 		}
 		const int32 Transfer = FMath::Min(Remaining, MaxStack);
 		Slots[EmptyIndex].Item = Item;
@@ -140,6 +145,29 @@ int32 UInventoryComponent::AddItem(UItemDataAsset* Item, int32 Amount)
 	{
 		OnItemAdded.Broadcast(Item, AddedAmount);
 		OnInventoryUpdated.Broadcast();
+	}
+
+	// Tu primera arma se queda empunyada sola.
+	//
+	// Sin esto hay que adivinar en que ranura ha caido y pulsar su numero antes
+	// de poder apuntar. Medido en PIE: recoges el kit de parches (ranura 0) y
+	// luego la pistola (ranura 1); la ranura elegida sigue siendo la 0, asi que
+	// el clic derecho llama a TryDraw con un botiquin en la mano y no pasa
+	// absolutamente nada. Eso es lo que se veia como "disparar no funciona".
+	//
+	// La regla es "no llevas arma", no "no llevas nada": con un consumible en
+	// la mano, recoger tu primera pistola tiene que ponertela. Si ya llevabas
+	// un arma no se toca, porque cambiarte el arma de la mano al pasar por
+	// encima de otra seria peor que el problema que resuelve.
+	if (AddedAmount > 0 && Item->ItemType == EItemType::Weapon
+		&& PrimeraCasillaNueva != INDEX_NONE && PrimeraCasillaNueva < HotbarSize
+		&& Slots.IsValidIndex(SelectedHotbarSlot))
+	{
+		const UItemDataAsset* EnLaMano = Slots[SelectedHotbarSlot].Item;
+		if (EnLaMano == nullptr || EnLaMano->ItemType != EItemType::Weapon)
+		{
+			SetSelectedHotbarSlot(PrimeraCasillaNueva);
+		}
 	}
 	return AddedAmount;
 }

@@ -118,6 +118,19 @@ protected:
 	float FireInterval = 0.25f;
 
 	/**
+	 * Dispersion del disparo, en grados de semiangulo del cono.
+	 *
+	 * Cero es punteria perfecta, y es lo que quiere el jugador: su mira esta en
+	 * el centro de la pantalla y un laser que no va exactamente ahi se siente
+	 * roto. El enemigo es al reves: con cero acierta SIEMPRE, porque traza desde
+	 * sus ojos a los tuyos sin nada que lo desvie, y tres enemigos asi te matan
+	 * en cuatro segundos. La dispersion vive en el arma y no en la IA para que
+	 * un arma enemiga mejor sea simplemente un arma con menos cono.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma", meta = (ClampMin = "0.0", ClampMax = "45.0", Units = "Degrees"))
+	float SpreadDegrees = 0.0f;
+
+	/**
 	 * Que clase de dano reparte. Es una clase y no un enum para que un escudo
 	 * psiquico del Capitulo 2 pueda filtrar sin tocar esta arma.
 	 */

@@ -147,7 +147,13 @@ bool AWeaponBase::Fire(AActor* Shooter)
 	const FVector Inicio = GetMuzzleLocation();
 	// Se alarga un poco mas alla del punto de mira: si se corta justo ahi, un
 	// blanco a esa distancia exacta se queda en el canto del trazo y falla.
-	const FVector Direccion = (PuntoMira - Inicio).GetSafeNormal();
+	// La dispersion se aplica aqui, sobre la direccion ya resuelta, y no sobre
+	// el punto de mira: asi el cono se abre desde el canyon, que es de donde
+	// sale el tiro, y no desde la camara.
+	const FVector DireccionBase = (PuntoMira - Inicio).GetSafeNormal();
+	const FVector Direccion = (SpreadDegrees > 0.0f)
+		? FMath::VRandCone(DireccionBase, FMath::DegreesToRadians(SpreadDegrees))
+		: DireccionBase;
 	const FVector Fin = Inicio + Direccion * Range;
 
 	FHitResult Hit;

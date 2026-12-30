@@ -2334,3 +2334,121 @@ más larga, que son 2,83 s.
 resimular sin rehacerlos. Están ocultos al render y los scripts de export y de
 revisión los esconden a mano; si se añade otro render al archivo, hay que
 acordarse de ellos.
+
+## «Disparar no funciona»: no era el clic, era la ranura
+
+El informe era que el clic izquierdo y el derecho no hacían nada. Lo primero
+fue descartar el camino del input, y estaba entero y correcto:
+
+| Eslabón | Estado |
+|---|---|
+| `IA_Fire` → `LeftMouseButton`, `IA_Aim` → `RightMouseButton` | en `default_key_mappings` |
+| `IMC_Default` añadido en `BP_ThirdPersonPlayerController` | prioridad 0, en `BeginPlay` |
+| Eventos `IA_Fire` / `IA_Aim` en el personaje | cableados |
+| `TryDraw` → `IsDrawn` → `FireEquipped` con la pistola en la ranura elegida | los tres `true` |
+
+El fallo estaba un paso antes, y se reprodujo en PIE recogiendo objetos en un
+orden concreto:
+
+| Recoges | Cae en | Ranura empuñada | Clic derecho |
+|---|---|---|---|
+| Kit de parches | 0 | 0 | — |
+| Pistola láser | **1** | **sigue la 0** | **no pasa nada** |
+
+Con un consumible en la mano, el clic derecho llama a `TryDraw` sobre un
+botiquín y devuelve `false` sin decir nada. El jugador no tiene forma de saber
+en qué ranura cayó el arma: tiene que abrir la mochila y buscarla.
+
+**Tu primera arma se queda empuñada sola.** `AddItem` recuerda la primera
+casilla nueva que abre y, si lo añadido es `EItemType::Weapon` y cae en la
+barra, mueve la selección allí.
+
+La regla es **«no llevas arma»**, no «no llevas nada». Con la versión estricta
+—solo si la ranura está vacía— este mismo caso seguía roto, porque la ranura 0
+tenía el kit. Si ya llevabas un arma no se toca: cambiarte el arma de la mano
+al pasar por encima de otra sería peor que el problema que resuelve.
+
+Verificado por el camino real, llamando a `RecogerDelSuelo` —la función de la
+tecla F— sobre los pickups del mapa, no con `AddItem` desde Python:
+
+| Caso | Resultado |
+|---|---|
+| Kit y luego pistola | ranura **1**, pistola en la mano |
+| `HasEquippable` / `TryDraw` / `IsDrawn` | los tres **true** |
+| `FireEquipped` | **true** |
+
+### La puntería enemiga: dispersión en el arma, no en la IA
+
+Tres enemigos acertaban **siempre**, porque `AWeaponBase::Fire` traza de sus
+ojos a los tuyos sin nada que lo desvíe. `SpreadDegrees` es el semiángulo del
+cono y vive en el arma, no en el controlador: un arma enemiga mejor es
+simplemente un arma con menos cono, y la del jugador se queda en **0**, porque
+su mira está en el centro de la pantalla y un láser que no va exactamente ahí
+se siente roto.
+
+El cono se abre sobre la dirección ya resuelta, con `FMath::VRandCone`, así que
+nace en el **cañón** y no en la cámara.
+
+`BP_Weapon_EnemyLaser` va a **6°**. Medido disparando de verdad y contando la
+vida que baja:
+
+| Distancia | Tiros | Aciertos | Acierto |
+|---|---|---|---|
+| 400 cm | 24 | 7 | **29%** |
+| 900 cm | 24 | 10 | **42%** |
+
+Son 24 tiros por tanda, así que la diferencia entre las dos filas está dentro
+del ruido; lo que no lo está es la caída desde el 100% de antes.
+
+El radio de visión baja además de 1500 a **1100 cm** y el de pérdida de 1900 a
+**1400**, en `BP_EnemyAI_Dummy`.
+
+### El medidor de calor solo sale con el arma en la mano
+
+`SiluetaArma` nace **`Collapsed`** y el HUD se suscribe a `OnEquippedChanged`
+del `UEquipComponent`: al desenfundar pasa a `HitTestInvisible` y al enfundar
+vuelve a `Collapsed`. Antes estaba siempre en pantalla, también con las manos
+vacías, anunciando el calor de un arma que no llevabas.
+
+Va al delegado del **componente** y no del arma, por lo mismo que el calor: el
+arma nace y muere con la ranura, y una suscripción suya no sobreviviría al
+cambio.
+
+### Los dos paneles se centran como par
+
+El panel del cofre se salía por la izquierda de la pantalla y no se veía su
+primera columna. La causa era un número acoplado: la mochila iba clavada en el
+centro y el cofre a **−312 px**, una cifra sacada del ancho que la mochila
+tenía entonces. Con un cofre de 8 columnas —la caja de repuestos, 24
+casillas— el par no cabe de esa manera.
+
+`ColocarPaneles` mide los dos en ejecución y reparte el ancho total a los lados
+del centro, así que entra cualquier cofre sin números acoplados a nada. Sin
+cofre abierto, la mochila vuelve al centro.
+
+**`ForceLayoutPrepass` no es opcional.** `GetDesiredSize` justo después de
+rehacer las celdas devuelve el tamaño del refresco *anterior*, así que el panel
+se colocaría siempre un cambio por detrás.
+
+Se llama al final de `RefrescarCofre`, **fuera** del `if` que comprueba el
+cofre, para que corra también cuando no hay ninguno abierto.
+
+Dos detalles del DSL que costaron una ronda cada uno:
+
+- **`(break Vector2D ...)` no vale**: el tipo tiene break nativo. Es
+  `KismetMathLibrary.BreakVector2D`.
+- **Tras un `Edit` fallido hay que volver a leer el grafo** aunque la revisión
+  no haya cambiado: el error invalida la sesión de lectura y el siguiente
+  intento se rechaza por «stale revision».
+
+### Lo que esta tanda deja abierto
+
+- **El clic real sigue sin probarse desde aquí.** El `LocalPlayer` no se alcanza
+  desde Python, así que no se puede inyectar input de Enhanced Input: todo lo
+  anterior se ejerce por el camino de C++ y de las funciones del Blueprint. El
+  mapeo de teclas sí está leído del asset.
+- **La dispersión es la misma a cualquier distancia.** Un cono fijo acierta
+  menos de lejos, que es lo que se busca, pero no distingue a un enemigo
+  pegado a ti. Si hace falta, el cono puede escalar con la distancia.
+- **El cofre y la mochila siguen sin `HorizontalBox`.** Se centran por cálculo;
+  reparentarlos sigue descartado por el riesgo a las referencias del grafo.
