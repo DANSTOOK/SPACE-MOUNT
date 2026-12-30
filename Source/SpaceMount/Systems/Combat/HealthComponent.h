@@ -93,6 +93,9 @@ public:
 protected:
 	virtual void BeginPlay() override;
 
+	/** Pone la raiz y la malla a bloquear el canal de visibilidad. */
+	void HacerAlcanzable(AActor* Duenyo);
+
 	/** Hook de presentacion: sangre, sonido, sacudida de camara. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Vida", meta = (DisplayName = "On Damaged"))
 	void BP_OnDamaged(float Damage, const UDamageType* DamageType, AActor* Causer);
@@ -102,6 +105,18 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Vida", meta = (ClampMin = "1.0", UIMin = "1.0"))
 	float MaxHealth = 100.0f;
+
+	/**
+	 * Al arrancar, deja al duenyo alcanzable por los trazos de las armas.
+	 *
+	 * Lo hace el componente de vida y no cada clase porque es la misma regla
+	 * para todos: lo que se puede matar tiene que poder recibir un disparo. El
+	 * perfil Pawn de serie IGNORA el canal de visibilidad —es lo que evita que
+	 * la camara choque contigo—, asi que sin esto el jugador era invulnerable
+	 * al laser enemigo y no habia ni un aviso que lo dijera.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Vida")
+	bool bMakeOwnerHittable = true;
 
 	/**
 	 * Vida al empezar. -1 significa "llena", que es lo normal; se deja abierto

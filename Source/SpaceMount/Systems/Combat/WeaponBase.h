@@ -13,6 +13,16 @@ class UDamageType;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnWeaponFired, const FHitResult&, Hit, bool, bImpacto);
 
 /**
+ * Solo salta cuando el trazo da en algo que tiene UHealthComponent. Dar a una
+ * caja no es acertar a nadie, y el marcador de impacto tiene que distinguirlo.
+ * bMortal dice si ese disparo lo ha matado.
+ */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnTargetHit, AActor*, Blanco, bool, bMortal);
+
+/** El calor del arma ha cambiado: un disparo mas, o ya se ha enfriado. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnHeatChanged, int32, Disparos, int32, Tope, bool, bSobrecalentada);
+
+/**
  * Arma de rayo instantaneo: el blaster de Matteo y lo que venga despues.
  *
  * Dispara con un trazo de linea, no con proyectil. Un laser recorre la
@@ -34,6 +44,12 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Arma")
 	FOnWeaponFired OnWeaponFired;
 
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Arma")
+	FOnTargetHit OnTargetHit;
+
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Arma")
+	FOnHeatChanged OnHeatChanged;
+
 	/**
 	 * Un disparo. Devuelve false si todavia esta en cadencia.
 	 * Shooter es quien apunta: de el salen los ojos y a el se le atribuye el dano.
@@ -44,6 +60,32 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma")
 	bool CanFire() const;
 
+	/**
+	 * Disparos seguidos antes de que se sobrecaliente. 0 = nunca se calienta.
+	 *
+	 * No es un cargador: no hay munición que recoger ni recargar a mano. Es
+	 * calor, que es lo que tiene sentido en un laser, y se disipa solo.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Calor", meta = (ClampMin = "0"))
+	int32 ShotsBeforeOverheat = 10;
+
+	/** Lo que tarda en volver a estar lista tras sobrecalentarse. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Calor", meta = (ClampMin = "0.0", Units = "Seconds"))
+	float CooldownTime = 5.0f;
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Calor")
+	int32 GetShotsFired() const { return ShotsFired; }
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Calor")
+	int32 GetShotsBeforeOverheat() const { return ShotsBeforeOverheat; }
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Calor")
+	bool IsOverheated() const { return bOverheated; }
+
+	/** Segundos que faltan para poder disparar. 0 si no esta caliente. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Calor")
+	float GetCooldownRemaining() const;
+
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma")
 	float GetDamage() const { return Damage; }
 
@@ -52,6 +94,12 @@ public:
 
 protected:
 	/** Hook de presentacion. bImpacto distingue dar en algo de tirar al aire. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Arma|Calor", meta = (DisplayName = "On Overheated"))
+	void BP_OnOverheated();
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Arma|Calor", meta = (DisplayName = "On Cooled"))
+	void BP_OnCooled();
+
 	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Arma", meta = (DisplayName = "On Fired"))
 	void BP_OnFired(const FHitResult& Hit, bool bImpacto);
 
@@ -133,4 +181,14 @@ private:
 
 	/** Ultimo disparo, en tiempo de mundo. Mas barato que un temporizador. */
 	float LastFireTime = -1000.0f;
+
+	/** Disparos acumulados desde el ultimo enfriado. */
+	int32 ShotsFired = 0;
+
+	bool bOverheated = false;
+
+	FTimerHandle RelojEnfriado;
+
+	/** Devuelve el calor a cero y vuelve a dejar disparar. */
+	void Enfriar();
 };

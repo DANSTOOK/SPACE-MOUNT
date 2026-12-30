@@ -17,6 +17,16 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnEquippedChanged, UItemDataAsset*
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnItemUsed, UItemDataAsset*, Item, float, Efecto);
 
 /**
+ * El arma ha dado en algo con vida. Lo reemite el componente y no el arma
+ * porque el arma se genera y se destruye al cambiar de ranura: la UI no puede
+ * suscribirse a algo que desaparece. El componente vive lo que vive el peon.
+ */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnHitConfirmed, AActor*, Blanco, bool, bMortal);
+
+/** El calor del arma que llevas, reemitido por la misma razon que el acierto. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnWeaponHeatChanged, int32, Disparos, int32, Tope, bool, bSobrecalentada);
+
+/**
  * Lo que Matteo lleva en la mano.
  *
  * La barra rapida ya decia que objeto estaba elegido, pero no se veia: esto
@@ -41,6 +51,12 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Equipo")
 	FOnEquippedChanged OnEquippedChanged;
+
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Equipo")
+	FOnHitConfirmed OnHitConfirmed;
+
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Equipo")
+	FOnWeaponHeatChanged OnWeaponHeatChanged;
 
 	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Equipo")
 	FOnItemUsed OnItemUsed;
@@ -127,6 +143,13 @@ private:
 	void Draw();
 
 	/** A la cadera: sigue siendo tuyo, pero no dispara. */
+	/** Reenvia el acierto del arma de turno como propio. */
+	UFUNCTION()
+	void HandleTargetHit(AActor* Blanco, bool bMortal);
+
+	UFUNCTION()
+	void HandleHeatChanged(int32 Disparos, int32 Tope, bool bSobrecalentada);
+
 	void Holster();
 
 	/** Fuera del mundo: ya no esta en la mochila. */

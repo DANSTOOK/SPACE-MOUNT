@@ -9,6 +9,7 @@
 
 class UHealthComponent;
 class APickupActorBase;
+class AWeaponBase;
 
 /**
  * Lo que se puede matar y suelta cosas.
@@ -35,6 +36,30 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo")
 	FText GetEnemyName() const { return EnemyName; }
 
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo")
+	bool IsDead() const;
+
+	/** A quien le dispara. Lo pone el controlador al verte y lo quita al perderte. */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Enemigo|Combate")
+	void SetTarget(AActor* Blanco) { CurrentTarget = Blanco; }
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo|Combate")
+	AActor* GetTarget() const { return CurrentTarget; }
+
+	/** Un disparo al blanco. False si no hay arma, no hay blanco o esta muerto. */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Enemigo|Combate")
+	bool FireAtTarget();
+
+	/**
+	 * El punto y la direccion desde los que apunta.
+	 *
+	 * Hay que sobrescribirlo porque la version de serie devuelve la rotacion
+	 * del CUERPO, y el controlador solo le sigue el yaw: un jugador mas alto o
+	 * mas bajo se salvaria siempre, porque el pitch nunca cambia. Aqui se
+	 * apunta al blanco de verdad, en los tres ejes.
+	 */
+	virtual void GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -47,6 +72,29 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Enemigo")
 	FText EnemyName;
+
+	/**
+	 * El arma con la que dispara. Es TSubclassOf<AWeaponBase> y no una malla
+	 * suelta para que el laser del enemigo pase por el MISMO AWeaponBase que
+	 * el del jugador: mismo trazo, mismo tipo de dano, mismo UHealthComponent
+	 * al otro lado. Dos caminos de dano acabarian divergiendo.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Enemigo|Combate")
+	TSubclassOf<AWeaponBase> WeaponClass;
+
+	/** Hueso o socket del que cuelga. Si no existe, el arma va a la raiz. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Enemigo|Combate")
+	FName WeaponSocketName = TEXT("hand_r");
+
+	/** Altura de los ojos sobre el actor, para el origen de su punteria. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Enemigo|Combate", meta = (Units = "Centimeters"))
+	float EyeHeight = 70.0f;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Space Mount|Enemigo|Combate")
+	TObjectPtr<AWeaponBase> Weapon;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Space Mount|Enemigo|Combate")
+	TObjectPtr<AActor> CurrentTarget;
 
 	/**
 	 * Lo que suelta al morir. Misma estructura que la de los cofres, a

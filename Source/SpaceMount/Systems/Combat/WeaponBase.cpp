@@ -3,6 +3,7 @@
 #include "Systems/Combat/WeaponBase.h"
 
 #include "Systems/Combat/DamageTypes.h"
+#include "Systems/Combat/HealthComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "Engine/EngineTypes.h"
@@ -10,6 +11,7 @@
 #include "DrawDebugHelpers.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/Controller.h"
+#include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSpaceMountWeapon, Log, All);
 
@@ -33,6 +35,12 @@ bool AWeaponBase::CanFire() const
 {
 	const UWorld* const World = GetWorld();
 	if (World == nullptr)
+	{
+		return false;
+	}
+
+	// Sobrecalentada no dispara, por mucho que haya pasado la cadencia.
+	if (bOverheated)
 	{
 		return false;
 	}
@@ -96,6 +104,18 @@ bool AWeaponBase::Fire(AActor* Shooter)
 
 	LastFireTime = World->GetTimeSeconds();
 
+	// El calor sube ANTES de trazar: el disparo numero diez sale, y es ese el
+	// que deja el arma caliente. Si subiera despues, el jugador perderia un
+	// disparo sin saber por que.
+	++ShotsFired;
+	if (ShotsBeforeOverheat > 0 && ShotsFired >= ShotsBeforeOverheat)
+	{
+		bOverheated = true;
+		World->GetTimerManager().SetTimer(RelojEnfriado, this, &AWeaponBase::Enfriar, CooldownTime, false);
+		BP_OnOverheated();
+	}
+	OnHeatChanged.Broadcast(ShotsFired, ShotsBeforeOverheat, bOverheated);
+
 	// Dos trazos, y hacen falta los dos.
 	//
 	// El primero sale de la camara: es el que decide ADONDE apuntas, porque la
@@ -154,6 +174,14 @@ bool AWeaponBase::Fire(AActor* Shooter)
 
 		UE_LOG(LogSpaceMountWeapon, Verbose, TEXT("Disparo de %s a %s: %.0f de dano."),
 			*GetNameSafe(this), *GetNameSafe(Hit.GetActor()), Damage);
+
+		// El marcador de impacto solo se enciende con lo que tiene vida: acertar
+		// a una caja no es acertar a nadie. Se lee DESPUES de aplicar el dano,
+		// asi que IsDead ya recoge el disparo que mata.
+		if (const UHealthComponent* const Vida = Hit.GetActor()->FindComponentByClass<UHealthComponent>())
+		{
+			OnTargetHit.Broadcast(Hit.GetActor(), Vida->IsDead());
+		}
 	}
 
 #if ENABLE_DRAW_DEBUG
@@ -171,4 +199,23 @@ bool AWeaponBase::Fire(AActor* Shooter)
 	BP_OnFired(Hit, bImpacto);
 	OnWeaponFired.Broadcast(Hit, bImpacto);
 	return true;
+}
+
+float AWeaponBase::GetCooldownRemaining() const
+{
+	const UWorld* const World = GetWorld();
+	if (World == nullptr || !bOverheated)
+	{
+		return 0.0f;
+	}
+
+	return World->GetTimerManager().GetTimerRemaining(RelojEnfriado);
+}
+
+void AWeaponBase::Enfriar()
+{
+	ShotsFired = 0;
+	bOverheated = false;
+	BP_OnCooled();
+	OnHeatChanged.Broadcast(ShotsFired, ShotsBeforeOverheat, bOverheated);
 }

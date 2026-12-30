@@ -13,6 +13,9 @@ public class SpaceMount : ModuleRules
 			"Engine",
 			"InputCore",
 			"EnhancedInput",
+			"AIModule",
+			"GameplayTasks",
+			"NavigationSystem",
 			// Slate: el umbral de arrastre del inventario solo se toca desde aqui
 			"Slate",
 			"SlateCore"

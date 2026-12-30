@@ -50,3 +50,4 @@ Content/Collections/
 # Copias de seguridad de trabajo (el original esta en el historial)
 *.bak
 *.bak[0-9]
+scratchpad/

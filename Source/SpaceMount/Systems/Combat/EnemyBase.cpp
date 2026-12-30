@@ -3,6 +3,8 @@
 #include "Systems/Combat/EnemyBase.h"
 
 #include "Systems/Combat/HealthComponent.h"
+#include "Systems/Combat/WeaponBase.h"
+#include "Systems/Combat/EnemyAIController.h"
 #include "Systems/Inventory/PickupActorBase.h"
 #include "Systems/Inventory/ItemDataAsset.h"
 
@@ -15,9 +17,12 @@ DEFINE_LOG_CATEGORY_STATIC(LogSpaceMountEnemy, Log, All);
 
 AEnemyBase::AEnemyBase()
 {
-	// Sin Tick: todavia no hay IA, y cuando la haya ira por arbol de
-	// comportamiento, no por fotograma.
+	// Sin Tick: el encare lo lleva el foco del AIController y los disparos un
+	// temporizador. Nada que mirar cada fotograma.
 	PrimaryActorTick.bCanEverTick = false;
+
+	AIControllerClass = AEnemyAIController::StaticClass();
+	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 
@@ -38,6 +43,26 @@ void AEnemyBase::BeginPlay()
 	{
 		Health->OnDeath.AddDynamic(this, &AEnemyBase::HandleDeath);
 	}
+
+	if (WeaponClass != nullptr && GetWorld() != nullptr)
+	{
+		FActorSpawnParameters Params;
+		Params.Owner = this;
+		Params.Instigator = this;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Weapon = GetWorld()->SpawnActor<AWeaponBase>(WeaponClass, GetActorTransform(), Params);
+		if (Weapon != nullptr)
+		{
+			// Sin escala, como el casco y el blaster del jugador: los huesos de
+			// este esqueleto llevan escala 100 en la pose de referencia y
+			// heredarla deja el arma cien veces mas grande.
+			USceneComponent* const Padre = GetMesh() != nullptr
+				? static_cast<USceneComponent*>(GetMesh())
+				: static_cast<USceneComponent*>(GetRootComponent());
+			Weapon->AttachToComponent(Padre,
+				FAttachmentTransformRules::SnapToTargetNotIncludingScale, WeaponSocketName);
+		}
+	}
 }
 
 void AEnemyBase::HandleDeath(AActor* Killer)
@@ -53,6 +78,14 @@ void AEnemyBase::HandleDeath(AActor* Killer)
 		Mov->StopMovementImmediately();
 		Mov->DisableMovement();
 	}
+
+	// El arma se va con el: si no, queda flotando donde estaba la mano.
+	if (Weapon != nullptr)
+	{
+		Weapon->Destroy();
+		Weapon = nullptr;
+	}
+	CurrentTarget = nullptr;
 
 	BP_OnDied(Killer);
 
@@ -124,4 +157,34 @@ void AEnemyBase::DropLoot()
 			Pickup->InitializePickup(Entrada.Item, Cantidad);
 		}
 	}
+}
+
+bool AEnemyBase::IsDead() const
+{
+	return Health != nullptr && Health->IsDead();
+}
+
+bool AEnemyBase::FireAtTarget()
+{
+	if (Weapon == nullptr || CurrentTarget == nullptr || IsDead())
+	{
+		return false;
+	}
+
+	return Weapon->Fire(this);
+}
+
+void AEnemyBase::GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const
+{
+	OutLocation = GetActorLocation() + FVector(0.0f, 0.0f, EyeHeight);
+
+	if (CurrentTarget != nullptr)
+	{
+		// Al centro del blanco, no a sus pies: la capsula del jugador mide
+		// 180 y apuntar a su origen daria siempre al suelo.
+		OutRotation = (CurrentTarget->GetActorLocation() - OutLocation).Rotation();
+		return;
+	}
+
+	OutRotation = GetActorRotation();
 }

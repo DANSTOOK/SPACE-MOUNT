@@ -5,6 +5,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/DamageType.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSpaceMountCombat, Log, All);
 
@@ -29,6 +30,11 @@ void UHealthComponent::BeginPlay()
 		// Engancharse aqui, y no sobrescribir TakeDamage, es lo que permite que
 		// cualquier actor gane vida con solo anyadir el componente.
 		Owner->OnTakeAnyDamage.AddDynamic(this, &UHealthComponent::HandleAnyDamage);
+
+		if (bMakeOwnerHittable)
+		{
+			HacerAlcanzable(Owner);
+		}
 	}
 
 	// Un aviso de salida para que la UI pinte el valor inicial sin preguntarlo:
@@ -146,4 +152,35 @@ void UHealthComponent::HandleDeath(AActor* Killer)
 	// para que quien escuche la muerte vea al actor ya en su estado final.
 	BP_OnDied(Killer);
 	OnDeath.Broadcast(Killer);
+}
+
+void UHealthComponent::HacerAlcanzable(AActor* Duenyo)
+{
+	if (Duenyo == nullptr)
+	{
+		return;
+	}
+
+	// Solo la raiz y la malla esqueletica, no todo lo que cuelgue del actor:
+	// poner a bloquear una esfera de deteccion la convertiria en pared para el
+	// laser y los disparos se pararian a metro y medio del enemigo.
+	TArray<UPrimitiveComponent*> Piezas;
+	if (UPrimitiveComponent* const Raiz = Cast<UPrimitiveComponent>(Duenyo->GetRootComponent()))
+	{
+		Piezas.Add(Raiz);
+	}
+
+	TArray<USkeletalMeshComponent*> Mallas;
+	Duenyo->GetComponents<USkeletalMeshComponent>(Mallas, /*bIncludeFromChildActors=*/false);
+	Piezas.Append(Mallas);
+
+	for (UPrimitiveComponent* const Pieza : Piezas)
+	{
+		if (Pieza == nullptr || Pieza->GetCollisionEnabled() == ECollisionEnabled::NoCollision)
+		{
+			continue;
+		}
+
+		Pieza->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	}
 }

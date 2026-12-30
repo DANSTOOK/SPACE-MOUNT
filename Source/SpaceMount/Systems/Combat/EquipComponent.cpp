@@ -106,12 +106,25 @@ void UEquipComponent::RefreshFromHotbar()
 		return;
 	}
 
-	// Ranura vacia o algo que no se empunya: guardar lo que hubiera.
+	// Ranura vacia o algo que no se empunya: guardar lo que hubiera. Si ademas
+	// ya no esta en la mochila (se ha tirado o gastado), fuera del mundo: si no,
+	// el arma se quedaba colgada de la cadera para siempre.
 	if (Elegido == nullptr || Elegido->EquipActorClass.IsNull())
 	{
 		if (EquippedActor != nullptr)
 		{
-			Holster();
+			if (EquippedItem != nullptr && !Inventory->HasItem(EquippedItem->ItemID))
+			{
+				if (bDrawn)
+				{
+					Holster();
+				}
+				DestroyEquipped();
+			}
+			else
+			{
+				Holster();
+			}
 		}
 		return;
 	}
@@ -124,6 +137,14 @@ void UEquipComponent::RefreshFromHotbar()
 bool UEquipComponent::TryDraw()
 {
 	if (EquippedActor == nullptr || bDrawn)
+	{
+		return false;
+	}
+
+	// La ranura elegida tiene que ser la del arma preparada. El blaster sigue
+	// colgado de la cadera mientras llevas un botiquin en la mano, y sin esta
+	// guarda apuntar lo sacaria aunque no sea lo que tienes elegido.
+	if (Inventory == nullptr || Inventory->GetSelectedItem() != EquippedItem)
 	{
 		return false;
 	}
@@ -188,6 +209,18 @@ void UEquipComponent::Prepare(UItemDataAsset* Item)
 		// (linterna, escaner) se monta igual y deja EquippedWeapon a nulo.
 		EquippedWeapon = Cast<AWeaponBase>(EquippedActor);
 		EquippedItem = Item;
+
+		// La UI escucha al componente, no al arma: el arma nace y muere con la
+		// ranura y una suscripcion suya no sobreviviria al cambio.
+		if (EquippedWeapon != nullptr)
+		{
+			EquippedWeapon->OnTargetHit.AddDynamic(this, &UEquipComponent::HandleTargetHit);
+			EquippedWeapon->OnHeatChanged.AddDynamic(this, &UEquipComponent::HandleHeatChanged);
+			// Pintar una vez al preparar: el HUD tiene que arrancar en frio y no
+			// esperar al primer disparo para saber cuantos quedan.
+			OnWeaponHeatChanged.Broadcast(EquippedWeapon->GetShotsFired(),
+				EquippedWeapon->GetShotsBeforeOverheat(), EquippedWeapon->IsOverheated());
+		}
 	}
 
 	EquippedActor->SetActorHiddenInGame(false);
@@ -326,4 +359,14 @@ bool UEquipComponent::UseSelectedItem()
 
 	OnItemUsed.Broadcast(Item, Efecto);
 	return true;
+}
+
+void UEquipComponent::HandleTargetHit(AActor* Blanco, bool bMortal)
+{
+	OnHitConfirmed.Broadcast(Blanco, bMortal);
+}
+
+void UEquipComponent::HandleHeatChanged(int32 Disparos, int32 Tope, bool bSobrecalentada)
+{
+	OnWeaponHeatChanged.Broadcast(Disparos, Tope, bSobrecalentada);
 }

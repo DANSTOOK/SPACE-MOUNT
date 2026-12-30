@@ -150,8 +150,14 @@ no se distinguen; cinco familias sí:
 | Arma | rojo |
 | Artefacto | morado |
 
-**Medidas, tras encogerlas a la mitad:** celda 50×34 en la mochila y el cofre,
-50×44 en la barra. Los dos paneles van **anclados al centro**, el cofre pegado
+**Medidas:** celda 64×44 en la mochila y el cofre, 64×54 en la barra. Se
+encogieron antes a la mitad (50×34 y 50×44) y se subieron después, porque a 50
+de ancho un nombre de ítem no cabía. Salen de `MinDesiredSlotWidth` y
+`MinDesiredSlotHeight` de cada `UniformGridPanel`; la casilla no tiene medida
+propia ni `SizeBox`, por eso la barra puede ser más alta que la mochila sin que
+`WBP_InventorySlot` sepa nada.
+
+Los dos paneles van **anclados al centro**, el cofre pegado
 al eje por su derecha y la mochila por su izquierda, con 30 px entre ellos;
 anclados a los bordes de la pantalla se habrían separado al ensanchar. Los dos
 se **ajustan a su contenido**, así que un cofre de 8 casillas no deja medio
@@ -1746,3 +1752,311 @@ equivocado antes de que la captura lo delatara.
   `DrawDebugLine`; ni destello, ni sonido, ni impacto.
 - **`UEquipComponent` guarda un solo actor.** Cambiar entre dos armas destruye
   y vuelve a generar en vez de tener las dos puestas.
+
+## El estilo de la UI
+
+Hasta ahora cada panel era un `Border` de **color liso sin textura**: rectángulos
+planos, sin canto ni marco. Y cada uno con su propio azul oscuro escrito a ojo —
+`0.02/0.03/0.06`, `0.045/0.05/0.075`, `0.04/0.05/0.07`—, tres tonos distintos sin
+motivo. La tipografía tampoco tenía jerarquía: el título del panel a 11 y la
+cantidad de la casilla también a 11, el nombre del ítem a 6.
+
+### Las cuatro texturas de marco
+
+Viven en `Content/SpaceMount/UI/Style/`, generadas por script, no dibujadas:
+`Art/Source/UI/` guarda los PNG y el generador es Python de Blender, porque es el
+único intérprete disponible fuera de Unreal.
+
+| Textura | Tamaño | Para qué |
+|---|---|---|
+| `T_UI_Panel` | 64² | mochila, cofre y barra rápida |
+| `T_UI_Slot` | 32² | la casilla |
+| `T_UI_BarBg` / `T_UI_BarFill` | 24² | la barra de vida |
+
+Todas se dibujan como **`Box` con `margin` 0,25**, es decir 9 slices: el marco se
+estira sin deformar la esquina. Por eso llevan `TA_CLAMP` en los dos ejes — sin
+eso el borde se repite y aparecen costuras.
+
+**El corte de esquina es de 8 px sobre 64.** El primer intento usó 12 y el panel
+leía como un octógono. Con 9 slices la esquina se dibuja a tamaño fijo (`margin ×
+tamaño` = 16 px), así que un chaflán de 8 es un canto sci-fi discreto en un panel
+de 300 px, y uno de 12 se come la esquina entera.
+
+**Dos texturas llevan el color horneado y dos son neutras, y la diferencia
+importa.** `brush_color` del `Border` **multiplica** el brush:
+
+- `T_UI_Panel` trae su color dentro (interior `0.027/0.035/0.059` al 93%, borde
+  acero-cian `0.188/0.404/0.498`) y el panel va con tinte **blanco**. Cambiar la
+  paleta es regenerar la textura, que es un script.
+- `T_UI_Slot` es **gris neutro** —interior 0,30, borde 1,0— precisamente para que
+  el `ColorDeTipo` que ya existía la siga tiñendo. La casilla queda oscura con el
+  canto del color de su familia, y no hubo que tocar el Blueprint.
+
+Es la misma lección que la barra de vida: con el estilo tintado, el color que se
+pone en ejecución sale multiplicado y nunca es el que se pidió.
+
+### La escala tipográfica
+
+| Qué | Antes | Ahora |
+|---|---|---|
+| Título de panel | 11 | **13**, con tracking 180 |
+| Nombre del ítem en la casilla | 6 | **8** |
+| Cantidad | 11 | **12** |
+| Aviso de interacción | 15 | **16** |
+| Vida | 11 | **12** |
+
+**Todo el texto lleva ahora contorno de 1 px** (`outline_size`, negro al 85%).
+Estaba a 0 en los nueve bloques de texto: sobre el terreno lunar, que es claro,
+el texto blanco se perdía. El contorno es lo que hace que la UI se lea sobre
+cualquier fondo sin tener que oscurecer el panel.
+
+La separación de las rejillas sube de **1 a 3 px**: con 1 las casillas se tocaban
+y la rejilla leía como un bloque, no como casillas.
+
+### Lo que falta en la UI
+
+- **No hay estado de hover ni de pulsación.** Solo marcada (borde amarillo) o no.
+- **El panel no tiene barra de título ni botón de cerrar**; se cierra con E.
+- Nada de esto se ha visto en PIE: la vista previa del widget no es una partida.
+
+### Editar widgets con el editor en PIE: los cambios se evaporan
+
+`save_asset` sobre `WBP_InventorySlot` devolvía `false` una y otra vez mientras
+había una partida en marcha, y `CompileWidgetBlueprint` lo dice sin rodeos:
+*«Not supported during PIE»*.
+
+Lo caro vino después. Al cerrarse el diálogo modal que tenía el editor abierto,
+el asset **se recargó de disco** y se llevó por delante los cambios que estaban
+solo en memoria: el brush volvió a `null` y la fuente a 6. El guardado posterior
+tuvo éxito, pero guardó el estado revertido.
+
+**Regla: antes de tocar widgets por MCP, salir de PIE**; y después de guardar,
+**releer la propiedad del asset** en vez de fiarse de que `save` devuelva `true`.
+Un `true` solo dice que se escribió algo, no que se escribiera lo que querías.
+
+## Los iconos de los ítems
+
+Los 23 ítems ya tienen `Icon` relleno. **Son 23, no 22**: cuatro artefactos, seis
+consumibles, ocho recursos, cuatro herramientas y un arma. El recuento viejo de
+este documento estaba mal.
+
+### No se pudieron renderizar: hubo que dibujarlos
+
+La vía obvia era sacar una miniatura de la malla de cada ítem. No existe:
+**`WorldMesh` está vacío en 22 de los 23**, solo la pistola tiene malla. Los
+pickups del mapa son cubos con material, no modelos. Así que no hay nada que
+renderizar y los iconos son dibujo vectorial generado por script.
+
+`Art/Source/UI/Icons/` guarda los PNG y el generador. Cada glifo se compone con
+funciones de distancia —círculo, caja rotada, segmento, polígono convexo,
+anillo— sobre una rejilla, se rasteriza a **512² y se baja a 128²**, que es el
+antialias. Van en blanco roto con alfa, sin color: el color ya lo pone el borde
+de la casilla según la familia, y veintitrés decisiones de color más habrían
+peleado con eso.
+
+### El fallo que dejó seis iconos en blanco
+
+Los detalles interiores se dibujaron **uniendo** la línea a la silueta, y una
+unión es el mínimo de las dos distancias: dentro de una forma rellena la
+distancia ya es negativa, así que la línea no cambia nada. Resultado: el
+botiquín salió como un rectángulo liso sin cruz, la placa de circuito sin
+pistas, la ración sin franjas, el helio sin anillo, y el cristal de silicio y el
+fragmento alienígena **idénticos entre sí**.
+
+**El detalle interior se resta, no se suma.** `SUB(silueta, detalle)` lo talla
+como un hueco y entonces sí se ve. Es la misma trampa que el viñeteado del
+retrato: el resultado era plausible y equivocado, y no dio ningún error.
+
+Tres más —pistola, multiherramienta y cortador— no leían a tamaño pequeño y se
+rehicieron con la silueta entera en vez de con piezas sueltas.
+
+### Cómo llegan a la casilla
+
+La casilla los pinta en un `IconoImg` —un `Image` dentro del `SlotStack`, por
+debajo de las etiquetas, con relleno 7/9/7/11 y alfa 0,82— que `Rellenar`
+enciende o colapsa según lo que reciba.
+
+**`Icon` es `TSoftObjectPtr<UTexture2D>`** (`ItemDataAsset.h:58`), así que no se
+puede enchufar al pincel tal cual: el grafo lo resuelve con
+`KismetSystemLibrary.LoadAsset_Blocking` y castea el `Object` que devuelve. La
+carga es **síncrona a propósito**: la casilla se repinta en ese fotograma, no un
+rato después.
+
+Hizo falta un parámetro nuevo en `Rellenar`, porque el evento recibía nombre,
+cantidad, índice, ocupada y tipo pero **no el ítem**. Ahora recibe también
+`Item`, y lo pasan los **tres** llamadores —`RefrescarInventario`,
+`RefrescarBarra` y `RefrescarCofre`—, que ya tenían el dato a mano en el `_item`
+del `break InventorySlot`. La casilla vacía sigue recibiendo `null` y colapsa el
+icono.
+
+**Añadir un parámetro no rompe a quien ya llama:** los tres pasaron a mandar
+`null` en el pin nuevo por sí solos, así que el inventario siguió funcionando
+entre el paso uno y el dos. Eso permitió hacerlo por partes sin riesgo.
+
+Todo compila `BS_UP_TO_DATE`, pero **no se ha visto en partida**: que el grafo
+sea correcto no dice que el icono se vea bien a 64×44 junto al nombre y la
+cantidad.
+
+### Una edición de grafo no se guarda sola
+
+`BlueprintDslToolset.Edit` modifica el Blueprint en memoria y devuelve una
+revisión nueva, pero **no escribe el paquete en disco**. Si el editor se cierra
+o se cae antes de guardar, el cambio se pierde entero aunque la edición dijera
+que fue bien.
+
+Pasó dos veces en la misma tanda, por dos motivos distintos y los dos reales:
+primero un diálogo modal que recargó el asset desde disco, y después una caída
+del editor. **Guardar justo después de cada `Edit`**, no al final del bloque.
+
+El editor cayó dos veces a los pocos minutos de arrancar, una lanzado desde una
+tarea de fondo y otra con `Start-Process`, así que no era el proceso que lo
+lanzaba. En `Saved/Crashes/` hay un *ensure* de
+`InvocationList[CurFunctionIndex] != InDelegate` con pila de Blueprint, que
+apunta a los recompilados de widgets, pero no está confirmado como la causa.
+
+## IA enemiga, sobrecalentamiento y medidor de calor (verificado en PIE)
+
+### El enemigo te ve, te encara, te dispara y patrulla
+
+`AEnemyAIController` lleva percepción de vista y dos temporizadores: uno para
+disparar y otro para elegir el siguiente punto de patrulla. Los números de
+tacto no viven en C++ sino en `BP_EnemyAI_Dummy`, para poder ajustarlos sin
+recompilar:
+
+| Qué | Valor |
+|---|---|
+| Radio de vista | 1500 cm |
+| Radio al que te pierde | 1900 cm |
+| Ángulo de visión | 70° |
+| Tiempo de reacción | 1,0 s |
+| Entre disparos | 1,8 s |
+| Radio de patrulla | 1400 cm |
+
+**Este controlador sí tiene `Tick`, y hace falta.** El giro hacia el foco lo
+calcula `AAIController::Tick`; apagarlo deja al enemigo disparándote de
+espaldas. La regla del proyecto prohíbe `Tick` para inventario, daño y crafteo;
+girar la cabeza es justo para lo que está, y además lo lleva el motor. Los
+disparos siguen yendo por temporizador.
+
+**Sin `bDetectNeutrals` el jugador no se ve NUNCA.** No hay equipos montados, así
+que todo el mundo es neutral y el filtro de serie solo deja pasar enemigos. Es
+el fallo clásico de la percepción y no da ningún aviso.
+
+### Cuatro fallos que la prueba destapó, los cuatro mudos
+
+**El jugador era inmune al láser enemigo.** El perfil `Pawn` de la cápsula
+IGNORA el canal de visibilidad —es lo que evita que la cámara choque contigo—,
+así que el trazo del enemigo le atravesaba. Lo arregla `UHealthComponent`:
+en su `BeginPlay` pone la raíz y la malla esquelética del dueño a **bloquear**
+`ECC_Visibility`. Va ahí y no en cada clase porque es la misma regla para
+todos: **lo que se puede matar tiene que poder recibir un disparo.** Solo la
+raíz y la malla, no todo lo que cuelgue del actor: poner a bloquear una esfera
+de detección la convertiría en pared para el láser.
+
+**El sentido de vista conservaba los valores del constructor.**
+`ConfigureSense` se llama en el constructor, así que se queda con lo que
+tuvieran los miembros **entonces**. Un Blueprint hijo que cambie `SightRadius`
+no lo toca: medido en PIE, el CDO decía 1500/1900 y el sentido seguía en
+2200/2800, de modo que el enemigo no te perdía de vista nunca y no volvía a
+patrullar. Hay que reconfigurarlo en `BeginPlay`.
+
+**Perder de vista no siempre llega como evento.** Al caducar el estímulo,
+`OnTargetPerceptionUpdated` no salta de forma fiable: medido, dos de cada tres
+enemigos se quedaron enganchados al jugador a 25 m. `Disparar` comprueba
+además la distancia, que es determinista, y suelta el blanco por encima de
+`LoseSightRadius`. De paso no dispara sin línea de visión.
+
+**Añadir el volumen de navegación no reconstruye el navmesh.** El
+`NavMeshBoundsVolume` y el `RecastNavMesh-Default` existían y aun así ni un
+punto del suelo proyectaba: `project_point_to_navigation` devolvía `None` en el
+centro del mapa. Hay que lanzar `RebuildNavigation` por consola y guardar.
+
+**Un valor puesto en el CDO por Python se puede perder al volver a guardar el
+Blueprint.** `weapon_class` de `BP_Enemy_Dummy` apareció en `None` después de
+otro guardado y los enemigos salían desarmados sin ningún error. La receta que
+sí aguanta: escribir la propiedad, **`compile_blueprint`**, guardar, y después
+**releer el asset de disco** para comprobarlo.
+
+| Caso probado en PIE | Resultado |
+|---|---|
+| El enemigo te ve | los 3, `Target` = `BP_ThirdPersonCharacter_C_0` |
+| Te encara | 174,5° medidos contra 174,5° deseados |
+| Te hace daño | **100 → 0**; el jugador muere |
+| Te suelta fuera de rango | sí, por distancia |
+| Patrulla | **654 cm** recorridos a **160 cm/s**, con animación de andar |
+| Vuelve a engancharte | se planta a **1498 cm**, justo en el borde de los 1500 |
+| Le disparas | **60 → 35 → 10 → 0**, 25 por tiro |
+| Al morir | suelta **3 pickups** (6 → 9) |
+
+**Tres enemigos de serie te mataban en menos de cuatro segundos** nada más
+aparecer, lo que dejaba el sandbox inservible para probar cualquier otra cosa.
+De ahí que la vista bajara de 2200 a 1500, la cadencia subiera de 1,1 a 1,8 s y
+el daño del láser enemigo bajara de 10 a 8.
+
+### El arma se sobrecalienta a los 10 disparos
+
+`AWeaponBase` cuenta `ShotsFired` y a `ShotsBeforeOverheat` (10) se pone
+caliente durante `CooldownTime` (5 s). **El calor sube ANTES de trazar:** el
+disparo número diez sale, y es ese el que deja el arma caliente. Si subiera
+después, el jugador perdería un disparo sin saber por qué.
+
+| Disparo | Sale | Contador | Caliente |
+|---|---|---|---|
+| 1-5 | sí | 1-5 | no |
+| 6 | **no** | 5 | no — lo frenó la cadencia, no el calor |
+| 7-10 | sí | 6-9 | no |
+| 11 | sí | **10** | **sí** |
+| 12 | **no** | 10 | sí |
+| tras 5,5 s | sí | **0** | no |
+
+### El medidor es la silueta del arma
+
+`T_UI_BlasterSilueta` es un render ortográfico del propio `SM_Blaster`, no un
+icono dibujado: emisión blanca sobre fondo transparente, 512×259.
+
+**El blaster venía girado en el `.blend`** porque allí está colocado contra la
+mano, así que la caja envolvente en mundo salía en diagonal y la primera
+silueta era un tubo inclinado ilegible. Hay que poner la rotación a cero y
+construir la cámara **por los ejes propios de la pieza**: mira por el eje más
+fino, con el cañón horizontal.
+
+`M_UI_WeaponHeat` es de dominio **interfaz** y mezcla traslúcida —sin eso el
+alfa no recorta nada y sale un rectángulo—. El parámetro `Calor` hace dos cosas
+a la vez: la máscara de relleno de abajo arriba (`If` sobre la V del UV contra
+`1 − Calor`) y el color, que interpola verde vivo → rojo. Lo que queda sin
+rellenar va en verde apagado.
+
+El HUD lo mueve en `AlCambiarCalor`, suscrito a `OnWeaponHeatChanged` del
+`UEquipComponent`. **La UI escucha al componente, no al arma:** el arma nace y
+muere con la ranura, y una suscripción suya no sobreviviría al cambio.
+
+**El `Tick` del widget es lo único que no es por eventos, y es a propósito.** El
+delegado solo avisa al empezar y al acabar el enfriado; sin el tick la silueta
+se quedaría roja los cinco segundos y saltaría a verde de golpe, en vez de
+verse bajar. Es presentación pura.
+
+Comprobado mirando la captura, que es como se juzga una pieza de interfaz:
+verde en frío, **naranja-rojo con la barra casi llena** a los 10 disparos.
+
+### El hitmarker
+
+Cuatro marcas diagonales alrededor de la mira (`ImpactoNE`, `_NO`, `_SE`,
+`_SO`), 0,18 s, blancas al herir y **rojas al matar**. Solo se encienden con lo
+que tiene `UHealthComponent`: acertar a una caja no es acertar a nadie. El dato
+se lee **después** de aplicar el daño, así que `IsDead` ya recoge el disparo que
+mata. Cazado en una captura a media ráfaga, con el láser entrando en la cabeza
+del enemigo.
+
+### Lo que esta tanda deja abierto
+
+- **El jugador llega a 0 de vida y sigue jugando.** No hay muerte, ni
+  reaparición, ni pantalla. Hasta ahora no importaba porque nada le hacía daño;
+  ahora sí. Es lo siguiente que toca.
+- **El astronauta se ve negro en PIE.** La iluminación del sandbox no está
+  construida y el personaje sale en silueta. No es del material.
+- **No se ha comprobado si los enemigos se disparan entre ellos.** Puestos en
+  fila hacia el jugador, el trazo de uno pasa por el de delante.
+- **El enemigo no se mueve al combatir:** se planta donde te vio. No busca
+  cobertura ni se acerca.
+- **Nada de esto se ha jugado con mando ni teclado en una partida larga.** Las
+  medidas salen de PIE guiado, con capturas para lo visual.
