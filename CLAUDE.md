@@ -1542,16 +1542,33 @@ referencia.** Por eso la posicion del agarre se escribe en decimas
 cien. Es la misma rareza que hacia salir el casco al uno por ciento, y conviene
 reconocerla antes de pensar que un numero esta mal.
 
-### El disparo sale del canon, no de la cabeza
+### El disparo sale del canon y va exactamente a la cruz
 
 `AWeaponBase::Fire` hace **dos trazos y hacen falta los dos**:
 
-1. Desde `GetActorEyesViewPoint` del que dispara: decide **adonde** apuntas,
-   porque la mira esta en el centro de la pantalla y no en la boca del arma.
+1. Desde la **camara** del que dispara: decide **adonde** apuntas, porque la
+   mira esta en el centro de la pantalla.
 2. Desde `GetMuzzleLocation()` hacia ese punto: es el disparo de verdad, y es
    el que se dibuja.
 
 Con un solo trazo desde los ojos el laser nacia en la cara del personaje.
+
+**El primer trazo salia de los ojos del peon y por eso el disparo caia al lado
+de la cruz.** `GetActorEyesViewPoint` devuelve la cabeza del personaje; con
+camara en tercera persona el observador esta cuatro metros mas atras, asi que
+ese rayo **no pasa por el centro de la pantalla**. En el video de la partida se
+veia claro: el laser moria un poco por debajo de la cruz. Ahora `GetAimLine`
+pregunta al controlador con `GetPlayerViewPoint`, que en un `APlayerController`
+devuelve el punto de vista del `CameraManager`. Una IA sin camara sigue
+apuntando desde sus ojos, que para ella es lo correcto.
+
+Medido en PIE, con el enemigo colocado **sobre el propio rayo de la camara**
+para que quede bajo la cruz por construccion:
+
+| Comprobacion | Resultado |
+|---|---|
+| Desvio del blanco respecto al centro de pantalla | **0 px** en horizontal, 19 en vertical |
+| Tres disparos a un dummy de 60 | **60 → 35 → 10 → 0** |
 
 `GetMuzzleLocation()` usa el socket `MuzzleSocketName` si la malla lo trae y si
 no un `MuzzleOffset` en coordenadas locales. Hace falta el offset porque **los
@@ -1565,10 +1582,22 @@ a media anchura y a la altura del tubo.
 |---|---|
 | **Clic derecho** | Apuntar: zoom y cuerpo bloqueado a la camara (`IA_Aim`) |
 
+**Solo con el arma desenfundada.** El `Started` esta envuelto en un
+`IsDrawn()` del `UEquipComponent`: apuntar con las manos vacias no significa
+nada y el zoom de golpe desorientaba. El `Completed` **no** lleva guarda: tiene
+que devolver la camara aunque el arma se enfunde con el boton apretado.
+
 Mientras se mantiene: `bUseControllerRotationYaw` a cierto,
-`bOrientRotationToMovement` a falso, brazo de camara de **400 a 170**, FOV de
-**90 a 60** y `SocketOffset` a `(0, 55, 25)` para la vista por encima del
-hombro. Al soltar se devuelve todo.
+`bOrientRotationToMovement` a falso, brazo de camara de **400 a 220**, FOV de
+**90 a 65** y `SocketOffset` a `(0, 50, 30)`. Al soltar se devuelve todo.
+
+**El encuadre se corrigio mirando el video, no de oido.** La primera version
+(brazo 170, offset 55, FOV 60) acercaba tanto que el personaje se salia del
+cuadro por la izquierda y en algun fotograma la camara acababa **dentro** de la
+malla: pantalla gris entera. A 220 cm con FOV 65 el semiancho del cuadro es
+140 cm, asi que un desplazamiento lateral de 50 deja al personaje a un 36% del
+centro: en el tercio izquierdo, como en la referencia que paso el usuario, con
+el arma a la vista.
 
 **Disparar tambien pone el cuerpo de frente.** `IA_Fire` gira el actor al yaw
 del controlador antes de llamar a `FireEquipped`. Solo el yaw: meter el pitch
@@ -1579,11 +1608,37 @@ un Timeline o un Tick, y la regla del proyecto prohibe Tick para logica.
 
 ### La pose de guardia
 
-`A_Astronaut_Aim` (23 fotogramas, 0,958 s) es la pose de guardia ya resuelta
-—el fotograma 16 de `A_Draw`, con la muneca a 2,1 mm del objetivo— mas una
-respiracion en seno sobre `upperarm_r` y `lowerarm_r`. Como el casco, el seno
-**cierra por construccion**: el salto al cerrar es 0,207° contra 0,193° de un
-paso normal.
+`A_Astronaut_Aim` (24 fotogramas) es la pose de guardia ya resuelta —el
+fotograma 16 de `A_Draw`— mas una respiracion en seno sobre `upperarm_r` y
+`lowerarm_r`. Como el casco, el seno **cierra por construccion**: el salto al
+cerrar iguala al de un paso normal.
+
+**La muneca salia girada 56 grados y el canyon miraba al suelo.** El brazo lo
+resuelve un descenso por coordenadas que solo persigue **donde** cae la muneca;
+su **orientacion** quedaba en lo que saliera. Como el canyon del blaster va por
+el eje +Y del hueso `hand_r` y el mango por el +X, con la muneca suelta el arma
+apuntaba 55,9° fuera del frente del personaje. Ahora la pose de guardia fija la
+matriz del hueso a mano —X = (0,0,−1), Y = (0,−1,0), Z = (−1,0,0)— y se clava
+esa clave en los fotogramas en que el arma ya esta fuera:
+
+| | Antes | Ahora |
+|---|---|---|
+| Canyon fuera del frente, `A_Draw` f.16 | **55,9°** | **0,0°** |
+| Canyon fuera del frente, `A_Aim` | — | 1,2° (la respiracion) |
+
+**El brazo estaba pegado al pecho.** El hombro derecho esta en
+`(−0,19, 0, 1,38)` y la guardia vieja dejaba la muneca a **0,367 m** de el, con
+0,52 m de brazo disponible: el codo casi cerrado y el arma contra el torso. Los
+dos objetivos finales se alejaron hasta **0,455 m**, que deja el codo
+flexionado pero el arma por delante del cuerpo.
+
+| Fotograma | Muneca (m) | Brazo desde el hombro | Error |
+|---|---|---|---|
+| 13, pasada | (−0,24, −0,47, 1,30) | 0,481 m | 1,6 mm |
+| 16, guardia | (−0,25, −0,43, 1,25) | 0,455 m | 1,6 mm |
+
+Como `A_Holster` se construye invirtiendo la secuencia de `A_Draw` y `A_Aim`
+nace del fotograma 16, **las tres cambian juntas** y no pueden divergir.
 
 **No hay montaje para la guardia.** Se intento y `AnimMontage` no deja montarlo
 desde Python: `composite_sections` no esta expuesto, `sequence_length` es de
@@ -1595,6 +1650,28 @@ Se dispara desde `OnMontageEnded` del `AnimInstance`, y **no hace falta mirar
 que montaje acabo**: si acabo sin interrupcion y `IsDrawn()` es cierto, solo
 puede ser el de desenfundar. Al enfundar, `IsDrawn()` ya es falso.
 
+### Dos trampas al reexportar animaciones
+
+**Una accion sin usuario falso desaparece al guardar.** `A_Aim` se genero, se
+exporto bien y al volver a abrir el `.blend` **no estaba**: el script deja el
+armature con `animation_data.action = None` al terminar, la accion se queda a
+cero usuarios y Blender la purga en el guardado. Hay que poner
+`use_fake_user = True` en cada accion nueva.
+
+**El FBX tiene que llamarse como el asset.** El import nombra la secuencia a
+partir del fichero: `A_Draw.fbx` creo un `A_Draw` nuevo al lado del
+`A_Astronaut_Draw` que ya existia, y los montajes y el AnimBP siguieron
+apuntando al viejo. Exportando como `A_Astronaut_Draw.fbx` con
+`replace_existing`, la secuencia se sustituye en su sitio y **las referencias
+se conservan**.
+
+**Sin ffmpeg, Blender sirve para ver un video.** Para mirar la grabacion de la
+partida no hizo falta instalar nada: se carga el `.mp4` como tira en el
+secuenciador (`scene.sequence_editor.strips.new_movie`) y se renderizan
+fotogramas sueltos a PNG. Ojo con `se.strips` en Blender 5.x: `se.sequences` ya
+no existe, y `getattr(se, 'strips', None) or se.sequences` falla porque la
+coleccion vacia es falsa.
+
 ### El mapa de arranque ya es el sandbox
 
 `EditorStartupMap` y `GameDefaultMap` apuntan a `L_TestSandbox`. Estaban en
@@ -1603,14 +1680,14 @@ equivocado antes de que la captura lo delatara.
 
 ### Lo que le falta al bloque 2
 
-- **No hay pose de guardia.** Al acabar el montaje el brazo vuelve a la
-  locomoción, así que el personaje acaba con el blaster bajado al costado en
-  vez de apuntando. Eso pide un juego de locomoción armada o un aim offset
-  gobernado por `bDrawn`, que es trabajo de su propio bloque.
-- **La orientación del arma en la mano no está ajustada.** Se engancha al hueso
-  con rotación del socket, y nadie ha comprobado en primer plano que el cañón
-  apunte adonde mira el personaje. El pivote de `SM_Blaster` además está a
-  7,8 cm del centro del volumen.
+- **La guardia es solo del brazo derecho.** El filtro de rama esta en
+  `clavicle_r`, asi que el izquierdo sigue braceando con la locomocion. Con un
+  arma a dos manos habra que ampliarlo o hacer locomocion armada.
+- **El puno agarra el cuerpo del arma, no la culata.** El canyon ya apunta
+  bien, pero el origen de `SM_Blaster` esta a 7,8 cm del centro del volumen y
+  el centroide del mango quedo a la altura del puno: falta correr el arma a lo
+  largo del mango para que la culata entre en la mano. Ademas el rig solo tiene
+  un nudillo por dedo, asi que la mano nunca cierra del todo.
 - **El enemigo no se mueve ni reacciona.** `BP_Enemy_Dummy` es un blanco: sin
   IA, sin animación, sin aviso al recibir daño.
 - **No hay efecto ninguno al disparar.** Solo la línea de depuración de

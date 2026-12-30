@@ -8,6 +8,8 @@
 #include "Engine/EngineTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "DrawDebugHelpers.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/Controller.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSpaceMountWeapon, Log, All);
 
@@ -58,7 +60,24 @@ void AWeaponBase::GetAimLine(AActor* Shooter, FVector& OutStart, FVector& OutEnd
 	FVector Origen = GetActorLocation();
 	FRotator Mira = GetActorRotation();
 
-	if (Shooter != nullptr)
+	// La linea de punteria sale de la CAMARA, no de los ojos del peon.
+	// Con camara en tercera persona el brazo de camara deja al observador unos
+	// metros por detras: un rayo desde los ojos no pasa por el centro de la
+	// pantalla, asi que el disparo caia al lado de la cruz. GetPlayerViewPoint
+	// de un PlayerController devuelve el punto de vista del CameraManager, que
+	// es exactamente lo que la cruz marca.
+	bool bDesdeCamara = false;
+	if (const APawn* const Peon = Cast<APawn>(Shooter))
+	{
+		if (const AController* const Mando = Peon->GetController())
+		{
+			Mando->GetPlayerViewPoint(Origen, Mira);
+			bDesdeCamara = true;
+		}
+	}
+
+	// Una IA sin camara sigue apuntando desde sus ojos.
+	if (!bDesdeCamara && Shooter != nullptr)
 	{
 		Shooter->GetActorEyesViewPoint(Origen, Mira);
 	}
