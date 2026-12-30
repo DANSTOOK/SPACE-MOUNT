@@ -13,7 +13,8 @@ No se escribe lógica narrativa, cinemáticas ni misiones de los 3 capítulos to
 | 1 | Inventario y loot | **Verificado en PIE, incluidos los casos limite** |
 | 1b | Gravedad por cuerpo celeste | C++ **compilado**; falta crear `DA_Luna` y enchufarlo al GameMode |
 | 1c | Cofres y barra rápida de 9 ranuras | **Verificado en PIE**, teclas 1-9 y rueda incluidas |
-| 2 | Armas láser y daño | No empezado |
+| 2 | Armas láser y daño | **Verificado en PIE**: disparo, enemigos, botín, desenfundar; ver más abajo |
+| 2b | Retrato y HUD de vida | **En el HUD**, con el retrato renderizado en Blender |
 | 3 | Crafteo | No empezado |
 
 ## Decisión de arquitectura: componentes estándar, no GAS
@@ -1005,8 +1006,191 @@ Que el salto al cerrar sea **idéntico** a un paso normal es la definición de u
 bucle limpio, y aquí sale gratis: un seno muestreado en N puntos envuelve con
 exactamente un paso.
 
+## El blaster placeholder
+
+Un blaster sci-fi descargado, de relleno hasta que el Bloque 2 tenga arma
+propia. Vive en `Content/SpaceMount/Systems/Combat/Weapons/Blaster/`:
+
+| Asset | Qué es |
+|---|---|
+| `SM_Blaster` | malla estática, 48.096 tris, una ranura de material |
+| `Materials/M_Blaster` | los cinco canales cableados |
+| `Textures/T_Blaster_*` | BaseColor, Normal, Roughness, Metallic, Emissive, 4096² |
+
+**Los fuentes están en `Art/Source/Weapon_Blaster/`, no en `Content/`.** Llegaron
+dentro de `Content/SpaceMount/guns` (el FBX, las cinco JPEG y el .zip, 36 MB) y
+se movieron por la regla del proyecto: dentro de `Content/` ocupan sitio sin que
+el motor los use. Queda la carpeta `guns` vacía, pendiente de borrar.
+
+**El FBX venía a un quinto de su tamaño.** Importado tal cual medía **8 cm de
+largo**: un blaster de juguete. Se reimportó con `import_uniform_scale = 5.0` y
+queda en **39,8 × 20,0 × 9,3 cm**, que es una pistola grande creíble. La escala
+va en el import, no en el actor, para que cualquier Blueprint que lo use la
+herede.
+
+**Roughness y Metallic entraron como sRGB otra vez.** Es el mismo fallo que con
+el astronauta, y conviene saber que **el import acierta con el Normal y falla
+con los demás**: detecta «Normal» por el nombre del archivo y le pone
+`SRGB=false` y `TC_Normalmap` solo, pero Roughness y Metalness se le cuelan como
+color. Corregidos a `SRGB=false` y `TC_Masks`.
+
+**El emisivo va multiplicado por un parámetro.** `EmissiveIntensity`, por
+defecto 5,0, para graduar el brillo de las luces del arma sin volver a tocar la
+textura ni recompilar.
+
+### Lo que le falta al blaster
+
+- **El pivote no está en la empuñadura.** El origen de la malla queda a 7,8 cm
+  en X del centro del volumen, así que al engancharlo a la mano habrá que
+  compensar en la transformada del socket, como pasó con el casco.
+- **Nadie lo ha mirado renderizado.** Los cinco canales están conectados y el
+  material compila, pero no se ha comprobado en el visor que las texturas pinten
+  lo que deben ni que la normal no esté invertida.
+- **Pesa de más para greybox.** Cinco texturas de 4K y 48.096 triángulos para un
+  placeholder; si el repositorio se resiente, bajarlas a 1K o 2K es inmediato.
+- **No se puede empuñar todavía.** No hay socket en la mano del astronauta, ni
+  Blueprint de arma, ni lo enlaza la barra rápida. Eso es el Bloque 2.
+
+## El retrato del HUD
+
+El busto del astronauta que acompaña a la barra de vida. Sale de un render de
+Cycles sobre `CH_Astronaut.blend`, no de una captura del visor.
+
+| Asset | Qué es |
+|---|---|
+| `UI/Portraits/T_UI_PortraitAstronaut` | 1024², con fondo; es la que usa el HUD |
+| `UI/Portraits/T_UI_PortraitAstronaut_Alpha` | el mismo con alfa, para componer el fondo en UMG |
+| `Art/Previews/Portrait_Astronaut*.png` | los PNG de origen |
+
+Las dos entran con `TC_EDITOR_ICON`, `TMGS_NO_MIPMAPS` y `NeverStream`: una
+textura de interfaz no quiere mipmaps, que es lo que la emborrona al escalarla.
+
+**El montaje vive en su propia colección `PORTRAIT`, y no toca el rig que ya
+había.** El archivo tiene un rig de cuerpo entero (`KEY`, `FILL`, `RIM`, `KICK`,
+`TOP`, cámara `CAM`, mundo `W-studio`) que sigue intacto. El retrato añade los
+suyos y nada más:
+
+| Objeto | Para qué |
+|---|---|
+| `CAM-portrait` | 85 mm a 1,58 m, encuadre de casco y pecho |
+| `P_KEY` / `P_FILL` | clave y relleno frontales |
+| `P_RIM` / `P_RIM2` | dos contraluces que recortan el casco del fondo |
+| `P_FACE` | luz **dentro del casco**: sin ella la cara no se lee tras el visor |
+| `P_TARGET` | el objetivo al que apuntan todos |
+| `P_BACKDROP` | el telón de espacio (ver abajo) |
+| `W-portrait` | mundo propio, degradado esférico; da el reflejo oscuro del visor |
+
+Tras renderizar se devolvió todo a `W-studio`, `CAM` y 520×760, y la colección
+`PORTRAIT` quedó oculta. Para repetir el retrato hay que volver a activarla:
+poner `scene.camera = CAM-portrait`, `scene.world = W-portrait`, apagar las
+luces sin prefijo `P_` y encender las que lo llevan, y mostrar `P_BACKDROP`.
+
+### Dónde se usa: el HUD ya tenía el hueco
+
+`WBP_CharacterHUD` no hubo que construirlo; ya existía con esta forma:
+
+```
+RootCanvas (CanvasPanel)
+└ HudBox (HorizontalBox)      anclado arriba a la izquierda
+  ├ Retrato (Image)           88×88
+  └ Datos (VerticalBox)
+    ├ NombreText             "Matteo Amstrong"
+    ├ VidaBarra (ProgressBar) relleno azul (0, 0.5, 1)
+    └ VidaText               "100 / 100"
+```
+
+El trabajo fue cambiar el `ResourceObject` del pincel de `Retrato`, que apuntaba
+a `T_Matteo_Retrato`, por `T_UI_PortraitAstronaut`. **`T_Matteo_Retrato` se queda
+sin usar**: borrarla cuando se confirme que nadie más la referencia.
+
+**El encuadre del retrato lo manda el tamaño del HUD, no el gusto.** El primer
+render era un busto de casco y pecho, que a 1024 px se ve muy bien y a los
+**88×88 reales del HUD no se lee**: queda todo casco y la cara desaparece. Se
+reencuadró cerrado sobre la cabeza (cámara de 1,58 m a **1,08 m**, cobertura de
+1,16 m a **0,94 m**) y entonces sí se reconoce al personaje a tamaño real.
+
+La lección general: **un retrato de interfaz se juzga al tamaño al que se pinta,
+no en el render a pantalla completa.** Se comprueba con
+`ExportWidgetPreviewToPNG`, que saca el HUD tal cual queda.
+
+Para leer y tocar UMG por MCP hacen falta dos toolsets que no son el de
+Blueprints: `UMGEditor.WidgetBlueprintEditorSubsystem` (`GetWidgets`,
+`CompileWidgetBlueprint`, `ExportWidgetPreviewToPNG`) y
+`WidgetStaticAnalysisToolset` (`DescribeWidget`, que da las propiedades
+exportadas de cada widget). La propiedad `widget_tree` **no está expuesta** en
+`WidgetBlueprint` desde Python; a un widget suelto se llega con
+`unreal.load_object(None, '<paquete>:WidgetTree.<Nombre>')`.
+
+### El fondo sale del skybox del proyecto
+
+No es un degradado inventado: es una cara del cubemap `SKYGALAXY_*.exr` que ya
+estaba en `Content/SpaceMount/Contenido planetas pruebas/skybox/sky_Box/`.
+
+**No hizo falta convertirlo a equirectangular.** Con 85 mm la cámara abarca unos
+25°, y una cara de cubo cubre 90°, así que basta **un plano con una cara** detrás
+del personaje. Se usa `SKYGALAXY_front5`, la que más cúmulo azul tiene; `left2`
+está prácticamente vacía.
+
+El telón es decorado puro: lleva `visible_diffuse = False` y
+`visible_glossy = False`, así que **no ilumina ni se refleja en el casco**. El
+reflejo del visor lo sigue dando `W-portrait`, que es oscuro, como corresponde
+al vacío.
+
+Tres ajustes que no son opcionales:
+
+- **El plano mide 1,26 m y la cámara ve 1,16 m.** Al principio lo puse de 3 m y
+  sólo entraba un recorte, que ampliado a pantalla era una mancha. Cuanto más
+  ajustado el plano al encuadre, más detalle del skybox por píxel.
+- **Saturación a 0,55.** El magenta del skybox a tope compite con el HUD.
+- **Intensidad de emisión ×7,5**, porque el EXR es oscuro: luminancia media 0,05.
+
+### Cuatro fallos del fondo, los cuatro mudos
+
+Ninguno dio error; todos devolvieron una imagen plausible y equivocada. Por eso
+conviene conocerlos:
+
+| Síntoma | Causa |
+|---|---|
+| Fondo de color liso, sin estrellas | **El plano no tenía UVs.** `bmesh.ops.create_grid` no las genera, así que la textura se muestreaba en un punto. Se arregla con `TexCoord > Generated` al nodo de imagen |
+| El viñeteado no hacía nada (1er intento) | El `Factor` del nodo `Mix` en modo RGBA **no es el índice 0** sino el 1; puse el 0 y el real se quedó en 0,5 |
+| El viñeteado no hacía nada (2º intento) | El `Location` del `Mapping` **suma**, no centra: con +0,5 las coordenadas iban de 0,5 a 2,2 y la distancia al origen nunca llegaba a cero. Hay que poner `-escala/2` |
+| El viñeteado salía invertido | La rampa al revés: poco `Fac` es el **borde**, así que el primer elemento tiene que ser el oscuro |
+
+La moraleja repetida: en nodos, **comprobar que el valor varía** antes de dar el
+efecto por puesto. Un degradado que devuelve 0 en todas partes se ve igual que
+no tener degradado.
+
+### Tres cosas que costaron y conviene no repetir
+
+**Las luces de área apuntaban justo al revés.** Los primeros renders salieron en
+silueta negra y parecía falta de potencia; multiplicar por cinco no cambió nada.
+La causa era la fórmula con que las orienté: el producto escalar entre su
+dirección y la del objetivo era **exactamente −1**, o sea 180°. Como un *area
+light* sólo emite por una cara, no llegaba nada; lo único que iluminaba era la
+luz puntual de dentro del casco, que es omnidireccional.
+
+La lección es que **orientar luces a mano con `atan2` es pedir el fallo**: un
+signo cambiado no da error, da una escena negra. Ahora todas llevan una
+restricción `TRACK_TO` sobre `P_TARGET` y es Blender quien calcula el ángulo.
+Se comprueba con el producto escalar, que ahora vale 1.
+
+**El visor reflejaba dos rectángulos blancos**, uno encima de la cara. Eran la
+clave y el relleno vistos como reflejo. Se quita con `visible_glossy = False` en
+esas dos, que les deja iluminar pero no salir en los reflejos. Los contraluces
+sí lo conservan: son los que dibujan el canto del casco.
+
+**El `look` de AgX no se llama «Medium Contrast».** En Blender 5.3 los válidos
+son `AgX - Base Contrast`, `AgX - Medium High Contrast` y demás; el que se usa
+aquí es **Medium High Contrast**.
+
 ## Cabos sueltos conocidos
 
+- **`T_Matteo_Retrato` se quedó sin usar.** Era la textura que pintaba el
+  `Retrato` del HUD antes del render nuevo. Borrarla cuando se confirme que no
+  la referencia nadie.
+- **El retrato es una imagen fija.** No cambia con el daño ni con el casco
+  puesto o quitado. Si se quiere que reaccione, hace falta o varias texturas o
+  un `SceneCaptureComponent2D` pintando al personaje en vivo.
 - **El BlendSpace no se ha ajustado jugando.** Las muestras estan en 0, 105 y
   300 por medicion de la zancada, pero nadie ha comprobado en PIE que la
   transicion de andar a correr caiga donde apetece, ni que 300 cm/s se sienta
@@ -1018,6 +1202,15 @@ exactamente un paso.
   porque los siete fotogramas de agachada previa de `A_Jump` se reproducian ya
   en el aire. Una agachada de verdad hay que dispararla antes de saltar, desde
   el input, no desde `bIsFalling`.
+- **El zoom de apuntar es instantaneo.** El FOV y el brazo de camara saltan de
+  golpe al pulsar y al soltar. Suavizarlo pide un Timeline; con Tick lo
+  prohiben las reglas del proyecto.
+- **La pose de guardia es solo del brazo derecho.** El filtro de rama esta en
+  `clavicle_r`, asi que el izquierdo sigue braceando con la locomocion. Con un
+  arma a dos manos habra que ampliarlo o hacer locomocion armada.
+- **El agarre esta medido pero no jugado.** La posicion del blaster se
+  comprobo contra el hueso en pose de referencia y en PIE por numeros; nadie
+  ha mirado todavia en primer plano con el personaje andando y apuntando.
 - **El casco usa dos materiales, no ocho.** Tornillos, aro y foco comparten el negro
   mate de la carcasa, así que no tienen brillo metálico propio todavía.
 
@@ -1029,10 +1222,6 @@ exactamente un paso.
 - **`L_TestSandbox` sigue con `GlobalGravityZ = -162` escrito a mano.** Ya no hace
   falta: `UCelestialBodyDataAsset` y `ASpaceMountGameModeBase` están compilados.
   Falta crear `DA_Luna`, ponerlo en el GameMode y borrar ese valor suelto.
-- **El mapa de arranque del editor sigue siendo `Lvl_ThirdPerson`.** Cada vez que
-  se reabre el editor hay que cargar `L_TestSandbox` a mano, y más de una prueba
-  ha dado un falso negativo por contar actores en el mapa equivocado. Es un
-  cambio de `DefaultEditorStartupMap` en `DefaultEngine.ini`.
 - **La carpeta `Contenido planetas pruebas` lleva espacios en el nombre.** Unreal
   los admite pero da guerra al cocinar y en línea de comandos. Hay además una
   carpeta gemela `Contenido_planetas_pruebas` con las caras del skybox ya
@@ -1142,3 +1331,289 @@ también sobre una ranura vacía: empuñar la 4 vacía es ir con las manos libre
 - El objeto empuñado no se ve en la mano del personaje: la barra solo marca cuál
   es. Eso entra con el Bloque 2, cuando haya arma que sostener.
 - No hay animación ni sonido al abrir el cofre; `BP_OnOpened` está libre para eso.
+
+## Bloque 2 — Vida, curación, arma y enemigos
+
+### Vida y HUD (verificado en PIE)
+
+`UHealthComponent` se engancha a `OnTakeAnyDamage` del actor en su `BeginPlay`,
+así que **cualquier actor gana vida con solo añadirle el componente**: no hay
+que sobrescribir `TakeDamage` en ninguna clase. El daño entra siempre por
+`UGameplayStatics::ApplyPointDamage`, nunca tocando la vida a mano.
+
+Los tipos de daño son **clases** `UDamageType` (`_Laser`, `_Thermal`,
+`_AtomicDisintegration`, `_Psychic`, `_Vacuum`), no un enum. Así un escudo
+psíquico del capítulo 2 pregunta `IsA(UDamageType_Psychic)` sin que nadie más
+cambie.
+
+`WBP_CharacterHUD` muestra el retrato de Matteo sin casco, su nombre y la
+barra. Se suscribe a `OnHealthChanged`; no consulta en bucle.
+
+| Caso probado en PIE | Resultado |
+|---|---|
+| 35 y luego 40 de daño láser | 100 → **65** → **25** |
+| 60 de daño | 100 → **40**, barra ámbar |
+
+**El color de la barra se multiplica, no se sustituye.** `SetFillColorAndOpacity`
+en ejecución multiplica el tinte del `fill_image` del estilo. Con el estilo en
+verde, el rojo del 25% salía marrón sucio. El tinte del estilo tiene que ser
+**blanco**.
+
+### Curación (verificado en PIE)
+
+Dos campos en `UItemDataAsset`: `HealFraction` (fracción del **máximo**, no de
+lo que falta) y `bConsumeOnUse`. No es una subclase de ítem porque los 22 ítems
+ya existen como instancias de `UItemDataAsset` y cambiarles la clase obliga a
+recrearlos uno a uno.
+
+| Ítem | Cura | Se gasta |
+|---|---|---|
+| `DA_KitParches` | 0,5 | sí |
+| `DA_BotiquinBRP` | 1,0 | sí |
+
+| Caso probado en PIE | Resultado |
+|---|---|
+| Kit a 20 de vida | **20 → 70**, quedan 1 de 2 kits |
+| Botiquín a 70 | **70 → 100**, 0 botiquines |
+| Usar con la vida llena | Devuelve `false`, **no se gasta nada** |
+
+Ese último caso es deliberado: `UseSelectedItem` mide lo que de verdad curó y
+solo descuenta la unidad si sirvió de algo.
+
+### Teclas nuevas
+
+| Tecla | Acción |
+|---|---|
+| **R** | Usar lo que lleves empuñado (`IA_UseItem`) |
+| **Clic izquierdo** | Disparar (`IA_Fire`) |
+| **Clic derecho** | Apuntar: zoom y cuerpo de frente (`IA_Aim`) |
+
+Las dos con `Started`, no `Triggered`: con `Triggered` una sola pulsación se
+comería la pila entera de botiquines.
+
+### Desenfundar y enfundar
+
+`UEquipComponent` escucha `OnHotbarSelectionChanged` y `OnInventoryUpdated` del
+inventario y genera en la mano el actor que diga `EquipActorClass` del ítem. Es
+`TSoftClassPtr<AActor>` y no `AWeaponBase` para que el inventario no tenga que
+saber que existen las armas: una linterna o un escáner se montan por el mismo
+sitio.
+
+**Se engancha al hueso, no a un socket.** `SkeletalMeshSocket` tiene
+`SocketName` y `BoneName` de **solo lectura en Python**, así que no se pueden
+crear sockets por MCP. `AttachToComponent` acepta igual un nombre de hueso, así
+que `HandSocketName` es `hand_r` y `HolsterSocketName` es `thigh_r`.
+
+El acople usa **`SnapToTargetNotIncludingScale`**. Es la lección del casco: con
+`SnapToTarget` a secas el arma hereda la escala del socket y sale cien veces
+más grande.
+
+**Un fallo que costó encontrar:** `HandleInventoryUpdated` solo miraba el caso
+«ya no tengo lo que llevaba». Recoger un arma con esa ranura **ya elegida** no
+cambia el número de ranura, así que no saltaba `OnHotbarSelectionChanged` y el
+arma no salía a la mano hasta cambiar de ranura y volver. Ahora llama también a
+`RefreshFromHotbar`, que no hace nada si ya está puesto lo correcto.
+
+### La animación de desenfundar
+
+`A_Astronaut_Draw` y `A_Astronaut_Holster` (15 fotogramas, 0,625 s) se
+generaron en Blender para este personaje; no son del maniquí. Viven en
+`Animations/Weapon/` con sus montajes `AM_Astronaut_Draw` y `_Holster`.
+
+**Las poses no se escribieron a ojo: se resolvieron.** Se fijan cinco
+posiciones de muñeca en el mundo y un descenso por coordenadas busca los
+ángulos de clavícula, hombro y codo que las alcanzan. Las cinco caen a **menos
+de 2,5 mm** del objetivo:
+
+| Fotograma | Qué es | Muñeca (m) | Error |
+|---|---|---|---|
+| 1 | en la funda, junto a la cadera | (−0,20, 0,03, 0,88) | 1,5 mm |
+| 4 | sale | (−0,24, −0,04, 0,97) | 1,6 mm |
+| 9 | sube | (−0,26, −0,20, 1,12) | 2,2 mm |
+| 13 | pasada, por encima de la guardia | (−0,13, −0,34, 1,27) | 2,2 mm |
+| 16 | guardia | (−0,14, −0,31, 1,20) | 2,1 mm |
+
+El fotograma 13 se pasa de la guardia a propósito: sin esa pasada el desenfunde
+se ve blando.
+
+**El coste iba en metros y la penalización se lo comía.** La primera versión
+medía la distancia en metros al cuadrado (0,04) contra una penalización de
+ángulos que sumaba 0,12: mandaba la penalización y el brazo apenas se movía
+(errores de 11 a 22 cm). En centímetros la distancia vale 400 y manda ella.
+
+**Enfundar es el mismo recorrido al revés**, sin la pasada. Si cambia la pose
+de guardia, las dos cambian juntas.
+
+### La mezcla por hueso
+
+El montaje suena en el slot **`UpperBody`**, y el `AnimGraph` lleva un
+`LayeredBoneBlend` con filtro de rama en **`clavicle_r`**. Sin eso, un montaje
+de 0,6 s en `DefaultSlot` dejaría las piernas clavadas en la pose de reposo
+mientras desenfundas andando.
+
+**La pose va cacheada.** Una salida de pose solo alimenta una entrada, y la
+locomoción hace falta dos veces: como base de la mezcla y como fuente del slot.
+De ahí el `SaveCachedPose` / `UseCachedPose`.
+
+El `AnimGraph` **no se puede tocar con el DSL de Blueprint** (`[unsupported-graph]`);
+hay un `AnimBlueprintToolset.AnimBlueprintDslToolset` aparte, con entradas
+`(animgraph ...)` y `(statemachine ...)`.
+
+### Disparo, enemigos y botín (verificado en PIE)
+
+`AWeaponBase` traza desde `GetActorEyesViewPoint` del que dispara —virtual, y
+en un peón poseído devuelve ya la rotación del controlador, que es lo correcto
+con cámara en tercera persona—. `BP_Weapon_Blaster` usa `SM_Blaster` a escala
+0,55, que lo deja en 22 cm.
+
+`AEnemyBase` es un `ACharacter` con `UHealthComponent` y `LootTable`, y pone
+`ECC_Visibility` a **bloquear** en cápsula y malla para que el trazo del láser
+le dé. Suelta el botín **antes** de tocar el cadáver, porque después la
+transformada ya no sirve.
+
+| Caso probado en PIE | Resultado |
+|---|---|
+| Tres disparos a un dummy de 60 | **60 → 35 → 10 → 0**, 25 por tiro |
+| Al morir | Pickups en el mapa **21 → 24** |
+| Recoger la pistola con esa ranura elegida | Sale a la mano sola |
+| Cambiar de ranura | Se enfunda, el montaje de guardar suena |
+
+### Dos fallos que la prueba del usuario destapo
+
+**El arma no se podia conseguir jugando.** Todo lo del bloque 2 lo habia
+probado dandome la pistola con `AddItem` desde Python. En `L_TestSandbox` hay
+21 pickups y **ninguno era la pistola**; ningun cofre ni enemigo la suelta.
+Sin arma no hay nada que desenfundar ni que disparar, y eso es exactamente lo
+que se veia al jugar. Ahora hay tres pickups delante del punto de aparicion:
+pistola x1 en (180, 0), botiquin x2 en (180, 110) y kit x3 en (180, -110).
+
+**Regla: una funcionalidad nueva no esta probada hasta que se puede alcanzar
+jugando.** Darse el objeto por codigo prueba el sistema, no el juego.
+
+**El casco salia al uno por ciento.** `HelmetSocket` devuelve escala de mundo
+**100**, asi que ninguna regla de escala acierta sola: `SnapToTarget` lo deja
+cien veces mas grande y `KeepWorld` lo deja a 0,01. Ahora se acopla con las
+tres reglas en `SnapToTarget` y justo despues se llama a `SetWorldScale3D` con
+(1,1,1), que no depende de cuanto valga la escala del socket.
+
+### El blaster en la mano: medido en Blender, no ajustado a ojo
+
+El arma salia metida dentro del puno, con los dedos atravesandola. La causa no
+era la escala: era que el acople deja el **origen de la malla** en el hueso, y
+el origen del blaster no esta en la empunadura.
+
+La correccion vive en `AWeaponBase::HandGripTransform`, que
+`UEquipComponent::Equip` aplica justo despues del `AttachToComponent`. Va en el
+arma y no en el componente porque **cada arma se agarra distinto**; el
+componente solo la aplica. La escala se deja fuera a proposito: la lleva la
+malla, y mezclarla aqui repetiria el lio del casco.
+
+**Los numeros salen de Blender.** Se importo el FBX del blaster sobre
+`CH_Astronaut.blend` y se coloco contra el hueso `hand_r`, con renders para
+comprobarlo. Dos cosas que se midieron en vez de suponerlas:
+
+| Que | Como se midio | Resultado |
+|---|---|---|
+| Que extremo es el canon | el alto en Z de cada extremo del eje largo | la empunadura es la que baja a −8,1 cm: canon en **−Y de Unreal** |
+| Hacia donde mira la palma | el pulgar respecto al hueso, `−(Y × t)` | **−Z del hueso** |
+
+**El mango cruza el puno; no va paralelo al canon.** El primer intento alineo
+el arma eje a eje con el hueso y la dejo plana sobre los dedos. Los cuatro
+dedos se **apilan a lo largo de la empunadura**, asi que el mango va por el eje
+de **anchura** de la mano (+X del hueso, el lado contrario al pulgar) y el
+canon por donde apuntan los nudillos (+Y). Son 90 grados sobre el eje del
+hueso.
+
+La conversion Blender→Unreal no se adivino: se calcula la transformada del arma
+en espacio de componente (espejo en Y, metros a centimetros) y se compone con
+la **pose de referencia real** del hueso leida en Unreal
+(`get_socket_transform('hand_r', RTS_COMPONENT)`). Comprobado recomponiendo:
+
+| Comprobacion | Resultado |
+|---|---|
+| Error de posicion al recomponer | **0,0 cm** |
+| Error de direccion del canon | **0,012°** |
+| Distancia del arma al hueso en PIE | **15,65 cm** |
+| Escala de mundo en PIE | **0,55** (21,9 cm de largo) |
+
+**Ojo: los huesos de este esqueleto llevan escala 100 en la pose de
+referencia.** Por eso la posicion del agarre se escribe en decimas
+(`−0,021 / −0,148 / 0,046`) y no en centimetros: el padre la multiplica por
+cien. Es la misma rareza que hacia salir el casco al uno por ciento, y conviene
+reconocerla antes de pensar que un numero esta mal.
+
+### El disparo sale del canon, no de la cabeza
+
+`AWeaponBase::Fire` hace **dos trazos y hacen falta los dos**:
+
+1. Desde `GetActorEyesViewPoint` del que dispara: decide **adonde** apuntas,
+   porque la mira esta en el centro de la pantalla y no en la boca del arma.
+2. Desde `GetMuzzleLocation()` hacia ese punto: es el disparo de verdad, y es
+   el que se dibuja.
+
+Con un solo trazo desde los ojos el laser nacia en la cara del personaje.
+
+`GetMuzzleLocation()` usa el socket `MuzzleSocketName` si la malla lo trae y si
+no un `MuzzleOffset` en coordenadas locales. Hace falta el offset porque **los
+sockets de una StaticMesh no se pueden crear desde Python**, y el blaster llego
+sin ninguno. En `BP_Weapon_Blaster` vale `(−7,77, −19,8, 6,4)`: el extremo −Y,
+a media anchura y a la altura del tubo.
+
+### Apuntar: clic derecho
+
+| Tecla | Accion |
+|---|---|
+| **Clic derecho** | Apuntar: zoom y cuerpo bloqueado a la camara (`IA_Aim`) |
+
+Mientras se mantiene: `bUseControllerRotationYaw` a cierto,
+`bOrientRotationToMovement` a falso, brazo de camara de **400 a 170**, FOV de
+**90 a 60** y `SocketOffset` a `(0, 55, 25)` para la vista por encima del
+hombro. Al soltar se devuelve todo.
+
+**Disparar tambien pone el cuerpo de frente.** `IA_Fire` gira el actor al yaw
+del controlador antes de llamar a `FireEquipped`. Solo el yaw: meter el pitch
+de la camara tumbaria al personaje.
+
+El zoom es **instantaneo**, no interpolado. Para greybox vale; suavizarlo pide
+un Timeline o un Tick, y la regla del proyecto prohibe Tick para logica.
+
+### La pose de guardia
+
+`A_Astronaut_Aim` (23 fotogramas, 0,958 s) es la pose de guardia ya resuelta
+—el fotograma 16 de `A_Draw`, con la muneca a 2,1 mm del objetivo— mas una
+respiracion en seno sobre `upperarm_r` y `lowerarm_r`. Como el casco, el seno
+**cierra por construccion**: el salto al cerrar es 0,207° contra 0,193° de un
+paso normal.
+
+**No hay montaje para la guardia.** Se intento y `AnimMontage` no deja montarlo
+desde Python: `composite_sections` no esta expuesto, `sequence_length` es de
+solo lectura y `AnimSegment` no tiene `loop_count`. La salida es
+`PlaySlotAnimationAsDynamicMontage`, que acepta la secuencia directamente, el
+slot y un numero de repeticiones; se le pasan 9999, que son dos horas y media.
+
+Se dispara desde `OnMontageEnded` del `AnimInstance`, y **no hace falta mirar
+que montaje acabo**: si acabo sin interrupcion y `IsDrawn()` es cierto, solo
+puede ser el de desenfundar. Al enfundar, `IsDrawn()` ya es falso.
+
+### El mapa de arranque ya es el sandbox
+
+`EditorStartupMap` y `GameDefaultMap` apuntan a `L_TestSandbox`. Estaban en
+`Lvl_ThirdPerson`, y en esta misma tanda una prueba de PIE corrio en el mapa
+equivocado antes de que la captura lo delatara.
+
+### Lo que le falta al bloque 2
+
+- **No hay pose de guardia.** Al acabar el montaje el brazo vuelve a la
+  locomoción, así que el personaje acaba con el blaster bajado al costado en
+  vez de apuntando. Eso pide un juego de locomoción armada o un aim offset
+  gobernado por `bDrawn`, que es trabajo de su propio bloque.
+- **La orientación del arma en la mano no está ajustada.** Se engancha al hueso
+  con rotación del socket, y nadie ha comprobado en primer plano que el cañón
+  apunte adonde mira el personaje. El pivote de `SM_Blaster` además está a
+  7,8 cm del centro del volumen.
+- **El enemigo no se mueve ni reacciona.** `BP_Enemy_Dummy` es un blanco: sin
+  IA, sin animación, sin aviso al recibir daño.
+- **No hay efecto ninguno al disparar.** Solo la línea de depuración de
+  `DrawDebugLine`; ni destello, ni sonido, ni impacto.
+- **`UEquipComponent` guarda un solo actor.** Cambiar entre dos armas destruye
+  y vuelve a generar en vez de tener las dos puestas.

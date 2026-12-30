@@ -1,0 +1,155 @@
+// Space Mount - Systems/Combat
+
+#include "Systems/Combat/WeaponBase.h"
+
+#include "Systems/Combat/DamageTypes.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/World.h"
+#include "Engine/EngineTypes.h"
+#include "Kismet/GameplayStatics.h"
+#include "DrawDebugHelpers.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogSpaceMountWeapon, Log, All);
+
+AWeaponBase::AWeaponBase()
+{
+	// Nada de Tick: el arma solo hace algo cuando le dicen que dispare.
+	PrimaryActorTick.bCanEverTick = false;
+
+	MeshComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Mesh"));
+	SetRootComponent(MeshComponent);
+
+	// Sin colision: el arma va pegada a la mano y, con colision, empuja al
+	// personaje que la lleva y se interpone en su propio trazo de disparo.
+	MeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	MeshComponent->SetGenerateOverlapEvents(false);
+
+	DamageTypeClass = UDamageType_Laser::StaticClass();
+}
+
+bool AWeaponBase::CanFire() const
+{
+	const UWorld* const World = GetWorld();
+	if (World == nullptr)
+	{
+		return false;
+	}
+
+	return (World->GetTimeSeconds() - LastFireTime) >= FireInterval;
+}
+
+FVector AWeaponBase::GetMuzzleLocation() const
+{
+	if (MeshComponent == nullptr)
+	{
+		return GetActorLocation();
+	}
+
+	if (!MuzzleSocketName.IsNone() && MeshComponent->DoesSocketExist(MuzzleSocketName))
+	{
+		return MeshComponent->GetSocketLocation(MuzzleSocketName);
+	}
+
+	return MeshComponent->GetComponentTransform().TransformPosition(MuzzleOffset);
+}
+
+void AWeaponBase::GetAimLine(AActor* Shooter, FVector& OutStart, FVector& OutEnd) const
+{
+	FVector Origen = GetActorLocation();
+	FRotator Mira = GetActorRotation();
+
+	if (Shooter != nullptr)
+	{
+		Shooter->GetActorEyesViewPoint(Origen, Mira);
+	}
+
+	OutStart = Origen;
+	OutEnd = Origen + Mira.Vector() * Range;
+}
+
+bool AWeaponBase::Fire(AActor* Shooter)
+{
+	UWorld* const World = GetWorld();
+	if (World == nullptr || !CanFire())
+	{
+		return false;
+	}
+
+	LastFireTime = World->GetTimeSeconds();
+
+	// Dos trazos, y hacen falta los dos.
+	//
+	// El primero sale de la camara: es el que decide ADONDE apuntas, porque la
+	// mira esta en el centro de la pantalla y no en la boca del arma.
+	// El segundo sale del canyon hacia ese punto: es el disparo de verdad, y es
+	// el que se dibuja, para que el rayo salga del arma y no de la cabeza.
+	FVector OjosIni;
+	FVector OjosFin;
+	GetAimLine(Shooter, OjosIni, OjosFin);
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(SpaceMountWeaponFire), /*bTraceComplex=*/true);
+	// Ni el arma ni quien dispara pueden ser su propio blanco: el trazo nace
+	// dentro de la capsula del personaje y sin esto se le da a el mismo.
+	Params.AddIgnoredActor(this);
+	if (Shooter != nullptr)
+	{
+		Params.AddIgnoredActor(Shooter);
+	}
+	if (AActor* const Duenyo = GetOwner())
+	{
+		Params.AddIgnoredActor(Duenyo);
+	}
+
+	FHitResult HitCamara;
+	const FVector PuntoMira = World->LineTraceSingleByChannel(HitCamara, OjosIni, OjosFin, ECC_Visibility, Params)
+		? HitCamara.ImpactPoint
+		: OjosFin;
+
+	const FVector Inicio = GetMuzzleLocation();
+	// Se alarga un poco mas alla del punto de mira: si se corta justo ahi, un
+	// blanco a esa distancia exacta se queda en el canto del trazo y falla.
+	const FVector Direccion = (PuntoMira - Inicio).GetSafeNormal();
+	const FVector Fin = Inicio + Direccion * Range;
+
+	FHitResult Hit;
+	const bool bImpacto = World->LineTraceSingleByChannel(Hit, Inicio, Fin, ECC_Visibility, Params);
+
+	// El ternario directo no compila: TSubclassOf<UDamageType> y UClass* no
+	// tienen un tipo comun que el compilador pueda elegir. Se decide antes.
+	const TSubclassOf<UDamageType> TipoDano = (DamageTypeClass != nullptr)
+		? DamageTypeClass
+		: TSubclassOf<UDamageType>(UDamageType_Laser::StaticClass());
+
+	if (bImpacto && Hit.GetActor() != nullptr)
+	{
+		// ApplyPointDamage y no ApplyDamage: el punto de impacto y la normal son
+		// lo que luego quiere el decal de quemadura y un posible dano por zona.
+		UGameplayStatics::ApplyPointDamage(
+			Hit.GetActor(),
+			Damage,
+			(Fin - Inicio).GetSafeNormal(),
+			Hit,
+			Shooter != nullptr ? Shooter->GetInstigatorController() : nullptr,
+			this,
+			TipoDano);
+
+		UE_LOG(LogSpaceMountWeapon, Verbose, TEXT("Disparo de %s a %s: %.0f de dano."),
+			*GetNameSafe(this), *GetNameSafe(Hit.GetActor()), Damage);
+	}
+
+#if ENABLE_DRAW_DEBUG
+	if (bDrawDebugTrace)
+	{
+		const FVector Destino = bImpacto ? Hit.ImpactPoint : Fin;
+		DrawDebugLine(World, Inicio, Destino, FColor(255, 70, 40), false, 0.35f, 0, 1.5f);
+		if (bImpacto)
+		{
+			DrawDebugPoint(World, Hit.ImpactPoint, 9.0f, FColor(255, 190, 60), false, 0.35f);
+		}
+	}
+#endif
+
+	BP_OnFired(Hit, bImpacto);
+	OnWeaponFired.Broadcast(Hit, bImpacto);
+	return true;
+}

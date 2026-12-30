@@ -1,0 +1,135 @@
+// Space Mount - Systems/Combat
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "HealthComponent.generated.h"
+
+class UDamageType;
+
+/**
+ * Cambio de vida. Delta es negativo al recibir dano y positivo al curar, para
+ * que la UI pueda animar en un sentido o en otro sin restar por su cuenta.
+ * DamageType puede ser nulo: una curacion no tiene tipo de dano.
+ */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FOnHealthChanged,
+	float, NewHealth, float, MaxHealth, float, Delta, const UDamageType*, DamageType);
+
+/** El duenyo ha llegado a 0. Killer puede ser nulo (caida, vacio, veneno). */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDeath, AActor*, Killer);
+
+/**
+ * La vida de cualquier cosa que pueda morir: el jugador, un enemigo, una
+ * puerta que se puede reventar.
+ *
+ * Por que un componente y no una variable en el personaje: el dano tiene que
+ * pasar SIEMPRE por aqui (regla del proyecto). Si la vida vive en el peon,
+ * cada actor nuevo que pueda morir se reescribe entera, y el dia que migremos
+ * a GAS habria que buscar todos los sitios que tocan la vida a mano.
+ *
+ * Se engancha solo a OnTakeAnyDamage del duenyo, asi que un actor no necesita
+ * sobrescribir TakeDamage ni saber que existe este componente: basta con
+ * anyadirlo. El dano radial y el de punto del motor tambien pasan por ahi.
+ *
+ * Sin Tick: la vida solo cambia cuando algo la cambia.
+ */
+UCLASS(ClassGroup = (SpaceMount), meta = (BlueprintSpawnableComponent, DisplayName = "Health Component"))
+class SPACEMOUNT_API UHealthComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UHealthComponent();
+
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Vida")
+	FOnHealthChanged OnHealthChanged;
+
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Vida")
+	FOnDeath OnDeath;
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Vida")
+	float GetHealth() const { return CurrentHealth; }
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Vida")
+	float GetMaxHealth() const { return MaxHealth; }
+
+	/** 0..1, lista para enchufar a una ProgressBar sin dividir en el widget. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Vida")
+	float GetHealthPercent() const;
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Vida")
+	bool IsDead() const { return bIsDead; }
+
+	/**
+	 * Cura una cantidad fija. Devuelve lo que ha curado de verdad, que no es lo
+	 * mismo que lo pedido si ya estaba casi llena: el que llama lo necesita para
+	 * decidir si gasta el objeto o no.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Vida")
+	float Heal(float Amount);
+
+	/**
+	 * Cura una fraccion de la vida MAXIMA, no de la que falta.
+	 *
+	 * Asi "medio botiquin" significa siempre 50 puntos y no "la mitad de lo que
+	 * te queda", que con 10 de vida curaria 5 y no se notaria. 1.0 deja la vida
+	 * llena desde donde sea.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Vida")
+	float HealByFraction(float Fraction);
+
+	/**
+	 * Mata sin pasar por el sistema de dano. Para scripts y para depurar.
+	 * No lo llames desde combate: ahi el camino es ApplyDamage.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Vida")
+	void Kill(AActor* Killer);
+
+	/** Devuelve la vida al maximo y resucita. Para el respawn del sandbox. */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Vida")
+	void ResetHealth();
+
+protected:
+	virtual void BeginPlay() override;
+
+	/** Hook de presentacion: sangre, sonido, sacudida de camara. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Vida", meta = (DisplayName = "On Damaged"))
+	void BP_OnDamaged(float Damage, const UDamageType* DamageType, AActor* Causer);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Vida", meta = (DisplayName = "On Died"))
+	void BP_OnDied(AActor* Killer);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Vida", meta = (ClampMin = "1.0", UIMin = "1.0"))
+	float MaxHealth = 100.0f;
+
+	/**
+	 * Vida al empezar. -1 significa "llena", que es lo normal; se deja abierto
+	 * para colocar en el mapa un enemigo ya herido sin tocar su clase.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Vida")
+	float StartingHealth = -1.0f;
+
+	/**
+	 * Si el duenyo deja de estorbar al morir. Un enemigo tirado en el suelo
+	 * sigue bloqueando los disparos y los pasos si no se apaga su colision.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Vida")
+	bool bDisableCollisionOnDeath = true;
+
+private:
+	UFUNCTION()
+	void HandleAnyDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType,
+		AController* InstigatedBy, AActor* DamageCauser);
+
+	/** Un solo sitio donde cambia la vida: asi el aviso no se puede olvidar. */
+	void SetHealth(float NewHealth, float Delta, const UDamageType* DamageType, AActor* Causer);
+
+	void HandleDeath(AActor* Killer);
+
+	UPROPERTY(VisibleInstanceOnly, Category = "Space Mount|Vida")
+	float CurrentHealth = 100.0f;
+
+	UPROPERTY(VisibleInstanceOnly, Category = "Space Mount|Vida")
+	bool bIsDead = false;
+};

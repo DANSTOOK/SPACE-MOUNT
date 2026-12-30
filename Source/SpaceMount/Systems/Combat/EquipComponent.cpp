@@ -1,0 +1,290 @@
+// Space Mount - Systems/Combat
+
+#include "Systems/Combat/EquipComponent.h"
+
+#include "Systems/Combat/WeaponBase.h"
+#include "Systems/Inventory/InventoryComponent.h"
+#include "Systems/Inventory/ItemDataAsset.h"
+#include "Systems/Combat/HealthComponent.h"
+
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/Actor.h"
+#include "Engine/World.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogSpaceMountEquip, Log, All);
+
+UEquipComponent::UEquipComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+}
+
+void UEquipComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	AActor* const Owner = GetOwner();
+	if (Owner == nullptr)
+	{
+		return;
+	}
+
+	Inventory = Owner->FindComponentByClass<UInventoryComponent>();
+	if (Inventory == nullptr)
+	{
+		UE_LOG(LogSpaceMountEquip, Warning,
+			TEXT("%s tiene UEquipComponent pero no UInventoryComponent: no hay barra que escuchar."),
+			*GetNameSafe(Owner));
+		return;
+	}
+
+	Inventory->OnHotbarSelectionChanged.AddDynamic(this, &UEquipComponent::HandleHotbarChanged);
+	// Tambien hay que escuchar el inventario entero: si tiras el arma que llevas
+	// en la mano, la ranura no cambia de numero pero el objeto ya no es tuyo.
+	Inventory->OnInventoryUpdated.AddDynamic(this, &UEquipComponent::HandleInventoryUpdated);
+
+	RefreshFromHotbar();
+}
+
+void UEquipComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (Inventory != nullptr)
+	{
+		Inventory->OnHotbarSelectionChanged.RemoveDynamic(this, &UEquipComponent::HandleHotbarChanged);
+		Inventory->OnInventoryUpdated.RemoveDynamic(this, &UEquipComponent::HandleInventoryUpdated);
+	}
+
+	DestroyEquipped();
+	Super::EndPlay(EndPlayReason);
+}
+
+USceneComponent* UEquipComponent::GetAttachParent() const
+{
+	AActor* const Owner = GetOwner();
+	if (Owner == nullptr)
+	{
+		return nullptr;
+	}
+
+	// Por clase y no por nombre: asi vale para el personaje y para un enemigo
+	// con otra jerarquia de componentes.
+	return Owner->FindComponentByClass<USkeletalMeshComponent>();
+}
+
+void UEquipComponent::HandleHotbarChanged(int32 SlotIndex, UItemDataAsset* Item)
+{
+	RefreshFromHotbar();
+}
+
+void UEquipComponent::HandleInventoryUpdated()
+{
+	// Primero: lo que llevo ya no esta en la mochila.
+	if (EquippedItem != nullptr && Inventory != nullptr && !Inventory->HasItem(EquippedItem->ItemID))
+	{
+		DestroyEquipped();
+	}
+
+	// Y luego, el caso contrario: recoger un arma con esa ranura ya elegida no
+	// cambia el numero de ranura, asi que sin esto el arma no salia a la mano
+	// hasta cambiar de ranura y volver. RefreshFromHotbar no hace nada si ya
+	// esta puesta lo correcto, asi que llamarla siempre sale gratis.
+	RefreshFromHotbar();
+}
+
+void UEquipComponent::RefreshFromHotbar()
+{
+	if (Inventory == nullptr)
+	{
+		return;
+	}
+
+	UItemDataAsset* const Elegido = Inventory->GetSelectedItem();
+
+	// La misma de antes: solo hay que asegurarse de que esta fuera.
+	if (Elegido != nullptr && Elegido == EquippedItem && EquippedActor != nullptr)
+	{
+		if (!bDrawn)
+		{
+			Equip(Elegido);
+		}
+		return;
+	}
+
+	// Ranura vacia o algo que no se empunya: enfundar lo que hubiera.
+	if (Elegido == nullptr || Elegido->EquipActorClass.IsNull())
+	{
+		if (EquippedActor != nullptr)
+		{
+			Holster();
+		}
+		return;
+	}
+
+	// Objeto empunyable distinto del actual.
+	DestroyEquipped();
+	Equip(Elegido);
+}
+
+void UEquipComponent::Equip(UItemDataAsset* Item)
+{
+	UWorld* const World = GetWorld();
+	AActor* const Owner = GetOwner();
+	if (World == nullptr || Owner == nullptr || Item == nullptr)
+	{
+		return;
+	}
+
+	USceneComponent* const Padre = GetAttachParent();
+	if (Padre == nullptr)
+	{
+		UE_LOG(LogSpaceMountEquip, Warning,
+			TEXT("%s no tiene malla esqueletica: no hay donde montar %s."),
+			*GetNameSafe(Owner), *Item->ItemID.ToString());
+		return;
+	}
+
+	if (EquippedActor == nullptr)
+	{
+		// Carga sincrona: el arma tiene que verse en el mismo fotograma en que
+		// se elige la ranura. Es soft para no cargar las armas al arrancar.
+		UClass* const Clase = Item->EquipActorClass.LoadSynchronous();
+		if (Clase == nullptr)
+		{
+			UE_LOG(LogSpaceMountEquip, Warning, TEXT("%s: EquipActorClass no carga."),
+				*Item->ItemID.ToString());
+			return;
+		}
+
+		FActorSpawnParameters Params;
+		Params.Owner = Owner;
+		Params.Instigator = Owner->GetInstigator();
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+		EquippedActor = World->SpawnActor<AActor>(Clase, Owner->GetActorTransform(), Params);
+		if (EquippedActor == nullptr)
+		{
+			return;
+		}
+
+		// Un solo cast, aqui y no en cada disparo. Un objeto que no sea arma
+		// (linterna, escaner) se monta igual y deja EquippedWeapon a nulo.
+		EquippedWeapon = Cast<AWeaponBase>(EquippedActor);
+		EquippedItem = Item;
+	}
+
+	// NotIncludingScale a proposito: con SnapToTarget el actor hereda la escala
+	// del socket. Es el mismo fallo que hizo salir el casco cien veces mas
+	// grande, y no hay razon para repetirlo.
+	EquippedActor->AttachToComponent(Padre,
+		FAttachmentTransformRules::SnapToTargetNotIncludingScale, HandSocketName);
+
+	if (EquippedWeapon != nullptr)
+	{
+		// El hueso deja el origen de la malla en la muneca, y el origen del
+		// blaster no esta en la empunyadura: sin corregir, el arma sale metida
+		// dentro de la mano. La correccion vive en el arma porque cada una
+		// agarra distinto; el componente solo la aplica.
+		const FTransform& Agarre = EquippedWeapon->GetHandGripTransform();
+		EquippedActor->SetActorRelativeLocation(Agarre.GetLocation());
+		EquippedActor->SetActorRelativeRotation(Agarre.GetRotation());
+	}
+
+	EquippedActor->SetActorHiddenInGame(false);
+	bDrawn = true;
+
+	BP_OnDrawn(EquippedItem);
+	OnEquippedChanged.Broadcast(EquippedItem, true);
+}
+
+void UEquipComponent::Holster()
+{
+	if (EquippedActor == nullptr)
+	{
+		return;
+	}
+
+	USceneComponent* const Padre = GetAttachParent();
+	if (Padre != nullptr)
+	{
+		EquippedActor->AttachToComponent(Padre,
+			FAttachmentTransformRules::SnapToTargetNotIncludingScale, HolsterSocketName);
+	}
+
+	bDrawn = false;
+
+	BP_OnHolstered(EquippedItem);
+	OnEquippedChanged.Broadcast(EquippedItem, false);
+}
+
+void UEquipComponent::DestroyEquipped()
+{
+	if (EquippedActor != nullptr)
+	{
+		EquippedActor->Destroy();
+	}
+
+	EquippedActor = nullptr;
+	EquippedWeapon = nullptr;
+	EquippedItem = nullptr;
+	bDrawn = false;
+}
+
+bool UEquipComponent::FireEquipped()
+{
+	// Enfundada no dispara. Es la regla que da sentido a desenfundar.
+	if (!bDrawn || EquippedWeapon == nullptr)
+	{
+		return false;
+	}
+
+	return EquippedWeapon->Fire(GetOwner());
+}
+
+bool UEquipComponent::UseSelectedItem()
+{
+	AActor* const Owner = GetOwner();
+	if (Inventory == nullptr || Owner == nullptr)
+	{
+		return false;
+	}
+
+	UItemDataAsset* const Item = Inventory->GetSelectedItem();
+	if (Item == nullptr || !Item->IsUsable())
+	{
+		return false;
+	}
+
+	float Efecto = 0.0f;
+
+	if (Item->HealFraction > 0.0f)
+	{
+		UHealthComponent* const Vida = Owner->FindComponentByClass<UHealthComponent>();
+		if (Vida == nullptr)
+		{
+			return false;
+		}
+
+		// Lo que ha curado DE VERDAD, no lo que prometia el objeto: con la vida
+		// casi llena, un botiquin entero devuelve poco, y es ese numero el que
+		// decide si se gasta.
+		Efecto = Vida->HealByFraction(Item->HealFraction);
+	}
+
+	if (Efecto <= 0.0f)
+	{
+		UE_LOG(LogSpaceMountEquip, Verbose,
+			TEXT("%s no hacia falta: no se gasta."), *Item->ItemID.ToString());
+		return false;
+	}
+
+	if (Item->bConsumeOnUse)
+	{
+		FInventorySlot Gastado;
+		Inventory->TakeFromSlot(Inventory->GetSelectedHotbarSlot(), 1, Gastado);
+	}
+
+	UE_LOG(LogSpaceMountEquip, Log, TEXT("Usado %s: +%.0f de vida."),
+		*Item->ItemID.ToString(), Efecto);
+
+	OnItemUsed.Broadcast(Item, Efecto);
+	return true;
+}

@@ -201,6 +201,10 @@ void APickupActorBase::ApplyItemVisuals()
 		}
 	}
 
+	// El tamano va con la malla, no aparte: cambiar la malla sin el tamano es
+	// justo lo que sacaba la pistola del tamano de un cubo de un metro.
+	MeshComponent->SetRelativeScale3D(FVector(ItemData->WorldScale));
+
 	if (!ItemData->WorldMaterial.IsNull())
 	{
 		if (UMaterialInterface* const Material = ItemData->WorldMaterial.LoadSynchronous())
