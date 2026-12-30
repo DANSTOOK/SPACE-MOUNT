@@ -70,6 +70,27 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Equipo")
 	AWeaponBase* GetEquippedWeapon() const { return EquippedWeapon; }
 
+	/**
+	 * Saca el arma a la mano. La llama el input de apuntar, no la barra rapida.
+	 *
+	 * Elegir la ranura ya no desenfunda: el personaje andaba con el blaster en
+	 * la mano sin venir a cuento y el montaje saltaba al cambiar de ranura.
+	 * Ahora elegir deja el arma colgada de la cadera y solo apuntar la saca.
+	 *
+	 * Devuelve false si no hay nada que sacar o ya estaba fuera, para que quien
+	 * llame sepa si de verdad ha pasado algo.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Equipo")
+	bool TryDraw();
+
+	/** La guarda en la cadera. False si no habia nada fuera. */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Equipo")
+	bool TryHolster();
+
+	/** Hay algo empunyable elegido, este fuera o en la cadera. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Equipo")
+	bool HasEquippable() const { return EquippedActor != nullptr; }
+
 	/** Vuelve a mirar la barra rapida. La llama el Blueprint tras un respawn. */
 	UFUNCTION(BlueprintCallable, Category = "Space Mount|Equipo")
 	void RefreshFromHotbar();
@@ -99,8 +120,11 @@ private:
 	UFUNCTION()
 	void HandleInventoryUpdated();
 
-	/** Genera el actor del item y lo deja en la mano. */
-	void Equip(UItemDataAsset* Item);
+	/** Genera el actor del item y lo cuelga de la cadera. No desenfunda. */
+	void Prepare(UItemDataAsset* Item);
+
+	/** Lo pasa a la mano, con el agarre del arma aplicado. */
+	void Draw();
 
 	/** A la cadera: sigue siendo tuyo, pero no dispara. */
 	void Holster();

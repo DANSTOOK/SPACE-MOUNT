@@ -1385,8 +1385,8 @@ solo descuenta la unidad si sirvió de algo.
 | Tecla | Acción |
 |---|---|
 | **R** | Usar lo que lleves empuñado (`IA_UseItem`) |
-| **Clic izquierdo** | Disparar (`IA_Fire`) |
-| **Clic derecho** | Apuntar: zoom y cuerpo de frente (`IA_Aim`) |
+| **Clic izquierdo** | Disparar; solo con el arma fuera, o sea apuntando (`IA_Fire`) |
+| **Clic derecho** | Apuntar: desenfunda, zoom y cuerpo de frente (`IA_Aim`) |
 
 Las dos con `Started`, no `Triggered`: con `Triggered` una sola pulsación se
 comería la pila entera de botiquines.
@@ -1394,10 +1394,37 @@ comería la pila entera de botiquines.
 ### Desenfundar y enfundar
 
 `UEquipComponent` escucha `OnHotbarSelectionChanged` y `OnInventoryUpdated` del
-inventario y genera en la mano el actor que diga `EquipActorClass` del ítem. Es
+inventario y genera el actor que diga `EquipActorClass` del ítem. Es
 `TSoftClassPtr<AActor>` y no `AWeaponBase` para que el inventario no tenga que
 saber que existen las armas: una linterna o un escáner se montan por el mismo
 sitio.
+
+**Elegir la ranura no desenfunda; desenfundar es apuntar.** Antes, poner el
+blaster en la barra lo sacaba a la mano, así que el personaje andaba por el
+mapa empuñándolo sin venir a cuento y el montaje de desenfundar saltaba cada
+vez que pasabas por esa ranura. Ahora hay tres pasos y no dos:
+
+| Paso | Que hace | Quien lo llama |
+|---|---|---|
+| `Prepare` | genera el actor y lo cuelga de la cadera | `RefreshFromHotbar`, al elegir |
+| `TryDraw` | lo pasa a la mano y lanza el montaje | el `Started` de `IA_Aim` |
+| `TryHolster` | lo devuelve a la cadera | el `Completed` de `IA_Aim` |
+
+`HasEquippable()` dice si hay algo preparado, este fuera o guardado. `Holster`
+solo emite `OnEquippedChanged` **si venia de estar fuera**: sin esa guarda,
+cada cambio de ranura disparaba el montaje de guardar sin haber sacado nada.
+
+**Disparar exige el arma fuera**, que es lo que ya hacia `FireEquipped`. El
+efecto secundario es el que interesa: como solo se dispara apuntando, y apuntar
+ya pone el cuerpo de cara a la camara, **se pudo quitar el giro de yaw que
+`IA_Fire` hacia a mano**. Ese giro instantaneo era el tiron raro que se veia al
+disparar andando de lado.
+
+| Caso probado en PIE | Resultado |
+|---|---|
+| Elegir la ranura de la pistola | `HasEquippable` cierto, `IsDrawn` **falso** |
+| Disparar con ella enfundada | `FireEquipped` devuelve **false** |
+| `TryDraw` | cierto, y queda desenfundada |
 
 **Se engancha al hueso, no a un socket.** `SkeletalMeshSocket` tiene
 `SocketName` y `BoneName` de **solo lectura en Python**, así que no se pueden
@@ -1413,6 +1440,30 @@ más grande.
 cambia el número de ranura, así que no saltaba `OnHotbarSelectionChanged` y el
 arma no salía a la mano hasta cambiar de ranura y volver. Ahora llama también a
 `RefreshFromHotbar`, que no hace nada si ya está puesto lo correcto.
+
+### El puño en la culata, no en el cuerpo del arma
+
+El arma se sostenía por el medio: el cañón apuntaba bien pero no se veía culata
+por debajo del puño. Medido en espacio del hueso `hand_r`, con el arma a su
+escala de juego:
+
+| | Antes | Ahora |
+|---|---|---|
+| Culata por debajo de la muñeca | 5,18 cm | **9,37 cm** |
+| Cuerpo por encima | 12,79 cm | **8,60 cm** |
+
+La corrección es **una sola coordenada**: la X de `HandGripTransform`, de
+−0,0215 a **+0,0205**. El +X del hueso es el canto opuesto al pulgar, por donde
+baja el mango, así que sumar ahí baja el arma dentro del puño.
+
+**El signo se midió, no se dedujo.** La conversión de ejes Blender→Unreal para
+un vector *local de hueso* no es la de siempre, así que en vez de razonarla se
+probaron los tres valores (`0`, `+0,042`, `−0,042`) calculando en el editor la
+proyección de la caja del arma sobre el eje del mango. `+0,042` subía la culata
+a 9,38 y `−0,042` la dejaba en 0,98: el signo quedó claro sin discutirlo.
+
+Recordatorio: **la posición del agarre va en décimas**, porque los huesos de
+este esqueleto llevan escala 100 en la pose de referencia. 0,042 son 4,2 cm.
 
 ### La animación de desenfundar
 
@@ -1582,10 +1633,10 @@ a media anchura y a la altura del tubo.
 |---|---|
 | **Clic derecho** | Apuntar: zoom y cuerpo bloqueado a la camara (`IA_Aim`) |
 
-**Solo con el arma desenfundada.** El `Started` esta envuelto en un
-`IsDrawn()` del `UEquipComponent`: apuntar con las manos vacias no significa
-nada y el zoom de golpe desorientaba. El `Completed` **no** lleva guarda: tiene
-que devolver la camara aunque el arma se enfunde con el boton apretado.
+**Apuntar es lo que desenfunda.** El `Started` llama a `TryDraw()` y solo
+aplica el zoom si despues `IsDrawn()` es cierto, asi que con las manos vacias
+el boton no hace nada. El `Completed` devuelve la camara **sin guarda** y luego
+llama a `TryHolster()`: tiene que deshacer el zoom aunque el arma ya no este.
 
 Mientras se mantiene: `bUseControllerRotationYaw` a cierto,
 `bOrientRotationToMovement` a falso, brazo de camara de **400 a 220**, FOV de
@@ -1683,11 +1734,12 @@ equivocado antes de que la captura lo delatara.
 - **La guardia es solo del brazo derecho.** El filtro de rama esta en
   `clavicle_r`, asi que el izquierdo sigue braceando con la locomocion. Con un
   arma a dos manos habra que ampliarlo o hacer locomocion armada.
-- **El puno agarra el cuerpo del arma, no la culata.** El canyon ya apunta
-  bien, pero el origen de `SM_Blaster` esta a 7,8 cm del centro del volumen y
-  el centroide del mango quedo a la altura del puno: falta correr el arma a lo
-  largo del mango para que la culata entre en la mano. Ademas el rig solo tiene
-  un nudillo por dedo, asi que la mano nunca cierra del todo.
+- **La mano nunca cierra del todo.** El rig solo tiene un nudillo por dedo
+  (`middle_01_r`, `thumb_01_r`), asi que el arma se apoya en una mano abierta.
+  Cerrar los dedos pide huesos nuevos en el esqueleto.
+- **El blaster esta a escala 0,9, no 0,55.** Son 35,8 cm de largo: mas un fusil
+  corto que una pistola. El agarre ya esta medido a esa escala, pero si se baja
+  habra que volver a medir la culata.
 - **El enemigo no se mueve ni reacciona.** `BP_Enemy_Dummy` es un blanco: sin
   IA, sin animación, sin aviso al recibir daño.
 - **No hay efecto ninguno al disparar.** Solo la línea de depuración de

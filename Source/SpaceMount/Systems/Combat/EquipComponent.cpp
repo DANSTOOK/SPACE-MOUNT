@@ -99,17 +99,14 @@ void UEquipComponent::RefreshFromHotbar()
 
 	UItemDataAsset* const Elegido = Inventory->GetSelectedItem();
 
-	// La misma de antes: solo hay que asegurarse de que esta fuera.
+	// La misma de antes: ya esta preparada, no hay nada que hacer. Elegir la
+	// ranura no la saca a la mano; eso es cosa de apuntar.
 	if (Elegido != nullptr && Elegido == EquippedItem && EquippedActor != nullptr)
 	{
-		if (!bDrawn)
-		{
-			Equip(Elegido);
-		}
 		return;
 	}
 
-	// Ranura vacia o algo que no se empunya: enfundar lo que hubiera.
+	// Ranura vacia o algo que no se empunya: guardar lo que hubiera.
 	if (Elegido == nullptr || Elegido->EquipActorClass.IsNull())
 	{
 		if (EquippedActor != nullptr)
@@ -119,12 +116,34 @@ void UEquipComponent::RefreshFromHotbar()
 		return;
 	}
 
-	// Objeto empunyable distinto del actual.
+	// Objeto empunyable distinto del actual: se cambia, pero enfundado.
 	DestroyEquipped();
-	Equip(Elegido);
+	Prepare(Elegido);
 }
 
-void UEquipComponent::Equip(UItemDataAsset* Item)
+bool UEquipComponent::TryDraw()
+{
+	if (EquippedActor == nullptr || bDrawn)
+	{
+		return false;
+	}
+
+	Draw();
+	return true;
+}
+
+bool UEquipComponent::TryHolster()
+{
+	if (EquippedActor == nullptr || !bDrawn)
+	{
+		return false;
+	}
+
+	Holster();
+	return true;
+}
+
+void UEquipComponent::Prepare(UItemDataAsset* Item)
 {
 	UWorld* const World = GetWorld();
 	AActor* const Owner = GetOwner();
@@ -171,6 +190,18 @@ void UEquipComponent::Equip(UItemDataAsset* Item)
 		EquippedItem = Item;
 	}
 
+	EquippedActor->SetActorHiddenInGame(false);
+	Holster();
+}
+
+void UEquipComponent::Draw()
+{
+	USceneComponent* const Padre = GetAttachParent();
+	if (EquippedActor == nullptr || Padre == nullptr)
+	{
+		return;
+	}
+
 	// NotIncludingScale a proposito: con SnapToTarget el actor hereda la escala
 	// del socket. Es el mismo fallo que hizo salir el casco cien veces mas
 	// grande, y no hay razon para repetirlo.
@@ -207,12 +238,20 @@ void UEquipComponent::Holster()
 	{
 		EquippedActor->AttachToComponent(Padre,
 			FAttachmentTransformRules::SnapToTargetNotIncludingScale, HolsterSocketName);
+		EquippedActor->SetActorRelativeLocation(FVector::ZeroVector);
+		EquippedActor->SetActorRelativeRotation(FRotator::ZeroRotator);
 	}
 
+	const bool bEstaba = bDrawn;
 	bDrawn = false;
 
-	BP_OnHolstered(EquippedItem);
-	OnEquippedChanged.Broadcast(EquippedItem, false);
+	// Solo avisa si de verdad venia de estar fuera: si no, cada cambio de
+	// ranura dispararia el montaje de guardar sin haber sacado nada.
+	if (bEstaba)
+	{
+		BP_OnHolstered(EquippedItem);
+		OnEquippedChanged.Broadcast(EquippedItem, false);
+	}
 }
 
 void UEquipComponent::DestroyEquipped()
