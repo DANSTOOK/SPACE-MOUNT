@@ -117,12 +117,16 @@ protected:
 
 	/**
 	 * Segundos que el cuerpo sigue a la vista antes de irse. 0 = desaparece
-	 * en el acto, que es lo que se quiere mientras no haya ragdoll ni animacion
-	 * de muerte: un maniqui de pie clavado en el sitio no se lee como muerto.
+	 * en el acto.
+	 *
+	 * Estuvo en 0 mientras no habia animacion de muerte, porque un maniqui de
+	 * pie clavado en el sitio no se lee como muerto. Ahora hay tres, y la mas
+	 * larga dura 2,75 s: con 0 el enemigo se esfumaba en el fotograma del
+	 * disparo y no se veia ninguna. 3,5 s dan tiempo a caer y asentarse.
 	 * El botin ya ha salido antes, asi que esto no se lleva nada.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Enemigo", meta = (ClampMin = "0.0", Units = "Seconds"))
-	float CorpseLifeSpan = 0.0f;
+	float CorpseLifeSpan = 3.5f;
 
 private:
 	UFUNCTION()

@@ -91,7 +91,22 @@ void AEnemyBase::HandleDeath(AActor* Killer)
 
 	if (CorpseLifeSpan > 0.0f)
 	{
-		// El cuerpo se queda a la vista un rato y luego se va solo.
+		// El cuerpo se queda a la vista mientras cae y luego se va solo.
+		//
+		// La colision NO se apaga entera: eso lo dejaria caer a traves del
+		// suelo a mitad de la animacion. Lo que se quita es el canal de
+		// visibilidad, que es por donde traza el laser, para que un cadaver no
+		// siga parando los disparos de los que vienen detras. Es la misma regla
+		// que se le aplica al jugador al morir.
+		if (UPrimitiveComponent* const Raiz = Cast<UPrimitiveComponent>(GetRootComponent()))
+		{
+			Raiz->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+		}
+		if (USkeletalMeshComponent* const Malla = GetMesh())
+		{
+			Malla->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+		}
+
 		SetLifeSpan(CorpseLifeSpan);
 	}
 	else

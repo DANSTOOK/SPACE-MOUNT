@@ -15,6 +15,7 @@ No se escribe lógica narrativa, cinemáticas ni misiones de los 3 capítulos to
 | 1c | Cofres y barra rápida de 9 ranuras | **Verificado en PIE**, teclas 1-9 y rueda incluidas |
 | 2 | Armas láser y daño | **Verificado en PIE**: disparo, enemigos, botín, desenfundar; ver más abajo |
 | 2b | Retrato y HUD de vida | **En el HUD**, con el retrato renderizado en Blender |
+| 2c | Muerte, reaparicion y tres animaciones de caida | **Verificado en PIE**, con fisica de ragdoll horneada |
 | 3 | Crafteo | No empezado |
 
 ## Decisión de arquitectura: componentes estándar, no GAS
@@ -423,6 +424,8 @@ Carpetas fuera de `Content/` para que Unreal no indexe los fuentes:
 Art/Source/     descargas y exports originales, intactos (Meshy, escaneos, kitbash)
 Art/Working/    .blend de trabajo, uno por personaje o set de props
 Art/Previews/   renders de referencia y turnarounds
+Art/Scripts/    scripts de Blender que hay que poder volver a correr (el ragdoll
+                de las muertes, su export y su render de revision)
 ```
 
 ### Reglas de modelado
@@ -2049,9 +2052,9 @@ del enemigo.
 
 ### Lo que esta tanda deja abierto
 
-- **El jugador llega a 0 de vida y sigue jugando.** No hay muerte, ni
-  reaparición, ni pantalla. Hasta ahora no importaba porque nada le hacía daño;
-  ahora sí. Es lo siguiente que toca.
+- ~~El jugador llega a 0 de vida y sigue jugando.~~ **Resuelto**: muere,
+  pierde el mando, el HUD pinta «HAS MUERTO» y reaparece a los 3 s. Ver
+  «Muerte y reaparición» al final.
 - **El astronauta se ve negro en PIE.** La iluminación del sandbox no está
   construida y el personaje sale en silueta. No es del material.
 - **No se ha comprobado si los enemigos se disparan entre ellos.** Puestos en
@@ -2060,3 +2063,274 @@ del enemigo.
   cobertura ni se acerca.
 - **Nada de esto se ha jugado con mando ni teclado en una partida larga.** Las
   medidas salen de PIE guiado, con capturas para lo visual.
+
+## El primer pase de la UI en partida
+
+Hasta aquí nada de los paneles, las texturas, las celdas ni los iconos se había
+visto en PIE: sólo en la vista previa del widget, que no es una partida. El pase
+se hizo con los 23 ítems del catálogo metidos en la mochila, uno por familia
+como mínimo, y una captura del visor de la partida.
+
+**Lo que salió bien**, mirando la captura a tamaño real:
+
+- Los 23 iconos se pintan y se distinguen entre sí a 64×44. El anillo del
+  Helio-3, las chapas de la chatarra, la pistola y el cortador se reconocen.
+- El marco de 9 slices se ve como marco: canto achaflanado y borde acero-cian,
+  sin costuras ni esquinas deformadas.
+- El color de familia llega al borde de la casilla: recurso azul, consumible
+  verde, herramienta ámbar, arma rojo, artefacto morado.
+- El contorno de 1 px hace legible el texto sobre el terreno lunar claro.
+
+### El panel se sale de la pantalla y esconde dos objetos
+
+Con 23 ítems dentro, **la mochila mostraba 21**. «Hielo de agua» y «Placa de
+circuito» no aparecían en ninguna parte, y las casillas vacías saltaban de la
+30 a la 33.
+
+No es un fallo del inventario: es que **la rejilla pinta 8 columnas y sólo 6
+caben en pantalla**. El paso entre columnas, medido sobre la captura, es de
+**115 px** (celda de 109 más 6 de separación), así que la columna 7 empezaría
+en 1529 y la pantalla mide 1525.
+
+| Medida en la captura | Valor |
+|---|---|
+| Ancho de celda | **109 px** |
+| Paso entre columnas | 115 px |
+| Columnas visibles de 8 | **6** |
+| Ítems escondidos | 2 |
+
+**La celda no mide lo que dice `MinDesiredSlotWidth`.** Ese valor es un mínimo,
+no un tamaño: el `UniformGridPanel` da a todas las celdas el ancho de la más
+ancha, y el nombre del ítem no se corta ni se parte en líneas, así que
+«Racion de campana BRP» estira las cuarenta casillas de 64 a 109. El panel
+resultante mide unos 950 px, nace a 823 y se va 250 px más allá del borde.
+
+Que el borde recorte su dibujo no evita esto: **recortar no impide que el hijo
+pida tamaño**. Son dos cosas distintas y es la segunda la que manda aquí.
+
+La lección repetida: **una celda de rejilla se mide en partida con la pantalla
+real, no en la vista previa del widget**, donde el panel flota sin bordes que
+lo limiten.
+
+### La barra rápida pisa el texto
+
+En la barra, con celdas bastante más estrechas que las de la mochila, el nombre
+y la cantidad se solapan: «Moscovio-1» y su 14 se montan, y «Fragmento
+alienigena» no cabe. Esto está visto en la captura, **no medido**: el intento de
+medir el ancho de la barra por píxeles se contaminó con el terreno iluminado
+detrás, y no se da un número por bueno sin que la medida lo sea.
+
+## El rediseño de la UI por convención del género
+
+El pase anterior dejó el panel desbordado y la barra con el texto pisado. La
+causa de los dos era la misma y estaba en la celda, no en los paneles: **la
+casilla llevaba el nombre del ítem dentro**.
+
+**Ningún juego del género hace eso.** Minecraft, Tarkov, Starfield, Diablo y No
+Man's Sky ponen en la casilla **icono y cantidad**, y el nombre en otro sitio:
+tooltip al pasar el ratón o panel de detalle. El nombre dentro de la celda es lo
+que estiraba las cuarenta casillas de 64 a 109 px, porque el texto no se corta
+ni se parte en líneas y el `UniformGridPanel` da a todas el ancho de la más
+ancha.
+
+Quitado el nombre, la celda vuelve a medir lo que se le pide y los dos fallos
+desaparecen a la vez. No hizo falta bajar a 6 columnas ni partir el texto.
+
+### Qué hace ahora cada capa de la celda
+
+| Capa | Antes | Ahora |
+|---|---|---|
+| `IconoImg` | relleno 7/9/7/11, alfa 0,82 | relleno **5 uniforme**: el icono llena la celda |
+| `SlotLabel` | nombre del ítem, fuente 6→8, centrado arriba | **número de tecla**, fuente 10, ámbar, arriba a la izquierda, **solo en la barra** |
+| `QtyLabel` | 12, abajo a la derecha | **13**, abajo a la derecha |
+| tooltip | no había | **el nombre del ítem**, como en Minecraft o Diablo |
+
+**La casilla vacía ya no muestra su índice.** Numerar las casillas libres no lo
+hace ningún juego: una casilla vacía es un hueco, no un dato.
+
+**Celda cuadrada, 64×64 en los tres sitios.** Antes era 64×44 en la mochila y el
+cofre y 64×54 en la barra: tres medidas distintas para la misma cosa. La celda
+cuadrada es la convención del género y hace que la misma pila se vea igual
+dondequiera que esté. La separación sube de 3 a 4 px.
+
+### El número de tecla no salía: `HacerBarra` iba después de `Rellenar`
+
+Puesto el número en el grafo, en partida no aparecía. No era el grafo de la
+celda: en `RefrescarBarra`, `HacerBarra` —que es quien pone `EsBarra`— se
+llamaba **después** de `Rellenar`, así que cuando la celda decidía qué pintar
+todavía creía no ser la barra y colapsaba la etiqueta. Reordenado: `HacerBarra`
+primero.
+
+De paso, la ranura vacía de la barra ya no recibe su índice como nombre: ese
+texto ahora va al tooltip, y un tooltip «4» sobre un hueco es ruido.
+
+### La mochila va centrada, y el cofre a su izquierda
+
+Con el cofre pegado al eje por su derecha y la mochila por su izquierda, **sin
+cofre abierto la mochila quedaba descentrada** y se leía como si faltara medio
+menú. Ahora la mochila va centrada en pantalla siempre y el cofre cae a su
+izquierda, que es la disposición de Starfield y Tarkov: lo ajeno a un lado, lo
+tuyo al otro.
+
+**El cofre va a −312 px del centro, que es un número acoplado al ancho de la
+mochila** (8 columnas × 68 + márgenes ≈ 580, media 290). Si cambia el número de
+columnas hay que revisarlo. Se aceptó a propósito: la alternativa era meter los
+dos paneles en un `HorizontalBox`, que obliga a reparentar widgets y arriesga
+las referencias del grafo por una ganancia que en greybox no se nota.
+
+Los paneles pasan además a **ajustarse a su contenido** (`auto_size`): antes
+tenían tamaño fijo escrito a mano (la mochila 996 px de ancho, el cofre 500×230)
+y el aviso de interacción tenía offsets sin sentido (bottom 1307 sobre una
+pantalla de 862). Ahora el aviso va centrado al 62% de alto, bajo la mira.
+
+### El medidor del arma ya estaba en su esquina: lo que fallaba era el tamaño
+
+Abajo a la derecha es donde ponen el estado del arma Halo, Destiny, Borderlands
+y Call of Duty, y ahí estaba. Lo que no se leía era el tamaño: **150×76 px**
+para una silueta de blaster con una barra de calor dentro. Sube a **208×105**,
+un 39% más, y se separa un poco más del borde (−34/−30).
+
+| Texto del HUD | Antes | Ahora |
+|---|---|---|
+| Nombre del personaje | 15, tracking **264** | 15, tracking **120** |
+| Cifra de vida | 12, sin tracking | **14**, tracking 40 |
+
+El tracking de 264 separaba tanto las letras que «Matteo Amstrong» se leía como
+letras sueltas; 120 mantiene el aire sin romper la palabra. La cifra de vida es
+de las pocas que se miran en combate y estaba más pequeña que la cantidad de una
+casilla.
+
+### Comprobado en partida, no en la vista previa
+
+Dos pases de PIE en `L_TestSandbox` con los 23 ítems del catálogo dentro:
+
+| Caso | Primer pase | Tras los arreglos |
+|---|---|---|
+| Ítems visibles de 23 | **23** (antes 21) | 23 |
+| Columnas visibles de 8 | **8** (antes 6) | 8 |
+| Mochila centrada | no, pegada al eje | **sí** |
+| Números 1-9 en la barra | **no salían** | **sí**, ámbar arriba a la izquierda |
+| Texto pisado en la barra | **no** | no |
+
+### Lo que este pase deja abierto
+
+- **El nombre solo está en el tooltip.** No hay panel de detalle con peso,
+  descripción ni efecto del ítem, que es lo que tienen Tarkov o Starfield.
+- **Sigue sin haber hover ni pulsación**: la celda solo distingue marcada de no
+  marcada.
+- **El número de tecla roza el icono** en algunas celdas de la barra. Se ve, pero
+  un icono más pequeño o un número en su propia esquina quedaría más limpio.
+- **El arrastre con ratón no se ha vuelto a probar** con la celda nueva. La
+  geometría cambió, así que la prueba anterior no cuenta.
+
+## Muerte y reaparición
+
+El jugador ya no sigue jugando con la vida a cero. `ASpaceMountPlayerController`
+escucha el `UHealthComponent` de su peón: al morir corta el input, para el
+movimiento, quita la cápsula del canal de visibilidad y emite `OnPlayerDied`;
+a los **3 s** teletransporta el **mismo peón** al `PlayerStart`, le devuelve la
+vida y emite `OnPlayerRespawned`.
+
+**Se reaprovecha el peón, no se genera otro.** Ese peón lleva el
+`UInventoryComponent`, el `UEquipComponent` y la barra rápida, todo verificado;
+un peón nuevo empezaría con la mochila vacía. `bLoseInventoryOnDeath` existe
+por si algún día se quiere lo contrario, y está en `false`.
+
+**El constructor NO apaga el Tick, y eso es deliberado.** La regla del proyecto
+prohíbe `Tick` para inventario, daño y crafteo, y por costumbre lo apagué aquí
+también: `APlayerController` usa `PlayerTick` para **leer el teclado y el
+ratón**, así que el personaje se quedó clavado y la cámara dejó de girar, sin
+un solo aviso. La muerte y la vuelta no lo usan igualmente: una es un evento
+del componente y la otra un temporizador.
+
+El HUD pinta `PanelMuerte` («HAS MUERTO» / «Reapareciendo…») suscrito a esos dos
+delegados; nace `Collapsed`.
+
+### Las tres muertes salen de una simulación, no de ángulos escritos
+
+`A_Astronaut_DeathKnees` (2,83 s), `_DeathBack` (2,50 s) y `_DeathSlump`
+(1,63 s) viven en `Animations/Death/`. `ABP_Astronaut` tiene tres estados de
+muerte y un alias global `Vivo`, y elige variante con `DeathVariant`, un entero
+al azar 0-2 que se fija **una sola vez**, en el fotograma en que `IsDead` pasa a
+cierto.
+
+Cada clip es: un tramo **animado a mano** con el golpe y el instante dramático,
+y a partir de ahí **física de cuerpos rígidos** con el suelo puesto. Los
+contactos no se buscan, salen solos.
+
+**Por qué no se hacen a mano.** La primera versión escribía la pose final en
+grados y luego subía la pelvis hasta que el vértice más bajo tocara el suelo.
+Eso garantiza que **un** punto toque, no que el cuerpo se apoye: `DeathBack`
+acababa con la cadera a 30,4 cm y **los pies a 38,6**, flotando con las piernas
+en alto. Y no se vio porque los renders de revisión **no tenían suelo**: sin una
+referencia de apoyo, un cuerpo tumbado y uno suspendido a 30 cm se ven igual.
+
+**Regla: una pose de contacto se revisa con el suelo a la vista.**
+
+Las cajas de colisión tampoco se inventan: cada una es la caja envolvente de los
+vértices que el skin pesa a esos huesos, medida en el espacio del hueso. Por eso
+el torso incluye la mochila —26 cm por detrás— y el cuerpo boca arriba se apoya
+en ella, que es lo que pasaría de verdad.
+
+### Seis fallos de la simulación, y ninguno dio error
+
+| Síntoma | Causa |
+|---|---|
+| Medio esqueleto a 10 m de altura | Las cajas de los brazos incluyen la hombrera y **nacen dentro del torso**; el solver separa una penetración de un golpe |
+| Lo mismo, ya con las cajas estrechas | El tramo animado **no estaba plantado**: los miembros arrancaban metidos en el suelo |
+| Los pies enterrados 9,8 cm **de pie y quieto** | La caja orientada al hueso del pie tiene esquinas por debajo de la suela, porque ese hueso baja inclinado 28°. Va alineada al **mundo** |
+| Salía disparado 4 fotogramas tras soltar | El relevo cinemático→dinámico. Se arrancó la física **ya en la pose de suelta**, parado |
+| La cabeza 26 cm **bajo tierra** | Torso 70 kg contra cabeza 4: la articulación gana al contacto. Masas acotadas a [3, 26] kg |
+| **Los pies más altos que la cadera** boca arriba | El límite de la cadera estaba **al revés**: puse flexión 45° y extensión 90°. Una cadera flexiona ~120° y extiende ~20°, y tumbado la pierna necesita +90 para quedar plana |
+
+El mismo error del revés apareció en el **hombro** (±85° dejaba el brazo de
+arriba clavado vertical al caer de costado). Acabó sin límites: una rótula
+muerta no tiene tope útil en una caída, y el codo sí lo conserva.
+
+**La tercera muerte cambió de intención.** Era «se agarra el pecho y cae de
+costado» y se descartó tras cinco intentos: el brazo de arriba quedaba
+suspendido **por encima del hombro oscilando** entre 60 y 68 cm con el torso ya
+quieto a 26, y no se encontró qué lo sostenía. Ahora es una caída **de bruces**,
+que usa la misma dinámica que las otras dos.
+
+**Hay una red de seguridad y conviene saberlo.** Al escribir cada fotograma se
+mide el vértice más bajo y, si queda bajo cero, se sube el cuerpo **entero** lo
+justo para apoyarlo. No deforma la pose y nunca baja, así que durante la caída
+no toca nada. Lo mayor que llegó a corregir fueron 22 cm en la de rodillas.
+
+### Comprobado en PIE, no solo en Blender
+
+| Caso | Resultado |
+|---|---|
+| Transferencia Blender → Unreal | **menos de 1 cm** de diferencia hueso a hueso |
+| Rodillas: pelvis / cabeza / pie | 55,3 / 24,9 / 72,6 cm (Blender: 55,4 / 24,9 / 73,3) |
+| Espaldas: pelvis / cabeza | 23,2 / 52,8 (Blender: 23,4 / 53,0) |
+| Bruces: pelvis / cabeza | 31,5 / 38,5 (Blender: 31,5 / 38,5) |
+| Vértice más bajo, las tres | **0,00 cm**: apoyadas, ni hundidas ni flotando |
+| Salen las tres variantes | sí, 0, 1 y 2 en tres enemigos |
+| El jugador muere y vuelve | 100 → muere → `MOVE_NONE` → a los 3 s **100 de vida** y `MOVE_WALKING` |
+| La mochila sobrevive | **40 casillas** antes y después |
+
+`CorpseLifeSpan` del enemigo pasó de 0 a **3,5 s**: con 0 el cuerpo se esfumaba
+en el fotograma del disparo y no se veía ninguna animación. Da de sobra para la
+más larga, que son 2,83 s.
+
+### Lo que las muertes dejan abierto
+
+- **La gravedad de la simulación es la de la Tierra**, 9,81. El mismo clip se
+  reproduce en Luna, Marte y Fobos, así que no hay una «correcta» que hornear;
+  a 1,62 la caída duraría 2,5 veces más y el cuerpo se esfumaría antes de
+  posarse. Cuando haya clips por planeta, se resimula cambiando una línea.
+- **No hay colisión entre piezas del propio cuerpo.** Se apagó por estabilidad,
+  así que un brazo puede atravesar el pecho. Los límites angulares evitan lo
+  peor.
+- **No hay ragdoll en ejecución**: son clips horneados. Un enemigo que muera en
+  una pendiente o encima de una caja atravesará el suelo igual.
+- **El astronauta se sigue viendo casi negro en PIE.** La iluminación del
+  sandbox no está construida; no es del material ni de la animación.
+
+**El `.blend` guarda el ragdoll montado.** Hay unos ochenta objetos `RB-`,
+`JNT-` y `SUELO-rb` con sus cuerpos rígidos y constraints, para poder
+resimular sin rehacerlos. Están ocultos al render y los scripts de export y de
+revisión los esconden a mano; si se añade otro render al archivo, hay que
+acordarse de ellos.

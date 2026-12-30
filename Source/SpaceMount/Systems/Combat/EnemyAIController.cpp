@@ -3,6 +3,7 @@
 #include "Systems/Combat/EnemyAIController.h"
 
 #include "Systems/Combat/EnemyBase.h"
+#include "Systems/Combat/HealthComponent.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
 #include "Perception/AISense_Sight.h"
@@ -201,6 +202,17 @@ void AEnemyAIController::Disparar()
 	{
 		Soltar();
 		return;
+	}
+
+	// Un cadaver no es un blanco. Sin esto el enemigo sigue vaciando el cargador
+	// sobre el jugador muerto y no vuelve a patrullar nunca.
+	if (const UHealthComponent* const VidaBlanco = Target->FindComponentByClass<UHealthComponent>())
+	{
+		if (VidaBlanco->IsDead())
+		{
+			Soltar();
+			return;
+		}
 	}
 
 	// No disparar a traves de una caja. El trazo chocaria con ella, asi que no
