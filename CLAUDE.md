@@ -3145,3 +3145,145 @@ y vuelve a **0,1 cm** de donde estaba; el impacto, 42,3 cm.
 - **Las firmas de función de un Animation Blueprint no se pueden editar por
   DSL** (`[signature-edit-failed]`), así que la vía de empujar el dato con una
   función `PonerArmaLista(bool)` está cerrada por ahora.
+
+## Menú principal, opciones y pausa
+
+Hasta ahora el juego arrancaba directamente en el sandbox. Ya hay la cadena
+completa que lleva cualquier juego: menú → partida → pausa → vuelta al menú.
+
+| Asset | Qué es |
+|---|---|
+| `Maps/L_MainMenu` | nivel vacío; su World Settings apunta a `BP_MainMenuGameMode` |
+| `Core/BP_MainMenuGameMode` | en `BeginPlay` crea `WBP_MainMenu` y libera el ratón |
+| `UI/Menu/WBP_MainMenu` | título, subtítulo y JUGAR / OPCIONES / SALIR |
+| `UI/Menu/WBP_Options` | resolución, modo de ventana, calidad, límite de FPS, V-Sync y sensibilidad |
+| `UI/Menu/WBP_PauseMenu` | REANUDAR / OPCIONES / MENÚ PRINCIPAL / SALIR |
+| `Core/BPSG_Ajustes` | `USaveGame` con la sensibilidad del ratón |
+| `Input/Actions/IA_Pause` | **Escape** y **P**, en `IMC_Default.DefaultKeyMappings` |
+
+`EditorStartupMap` y `GameDefaultMap` pasan a `L_MainMenu`.
+
+**Las opciones gráficas no se inventan: las lleva `UGameUserSettings`.** La
+calidad va por `SetOverallScalabilityLevel`, el V-Sync por `SetVSyncEnabled` y
+el tope de fotogramas por `SetFrameRateLimit`. Solo la resolución necesita
+consola (`r.setRes <ancho>x<alto>[f|wf|w]`), porque el modo de ventana y el
+tamaño van juntos en ese comando.
+
+Detalle que sale gratis: **«Sin limite» convertido a entero da 0**, que es
+exactamente lo que `SetFrameRateLimit` entiende por sin tope. No hace falta un
+caso aparte.
+
+**La sensibilidad se guarda en `BPSG_Ajustes`, no en `GameUserSettings`.** Ese
+objeto es del motor y no tiene un campo para eso; meterlo a la fuerza en una
+variable de consola se pierde al cerrar.
+
+### La pausa recuerda su panel
+
+`BP_ThirdPersonCharacter` tiene una variable `PanelPausa`. Escape lo crea si no
+existe y lo cierra —despausando y devolviendo el ratón al juego— si ya está.
+Sin esa variable, pulsar Escape dos veces apilaba dos menús de pausa.
+
+### Los botones llevan el marco del proyecto
+
+El estilo de serie de Slate es un rectángulo gris que no pega con nada.
+Los nueve botones de los tres menús comparten un `ButtonStyle` hecho con
+`T_UI_Panel` en modo `Box` con `margin` 0,25 —el mismo 9-slice que los paneles
+del inventario—, con tres tintes: reposo, encima (más claro) y pulsado (más
+oscuro). El tinte **multiplica** la textura, que es la lección de siempre de
+este proyecto.
+
+### Comprobado en PIE
+
+| Caso | Resultado |
+|---|---|
+| Arrancar el proyecto | sale `L_MainMenu` con el menú puesto |
+| El menú sobre el skybox | título, subtítulo y tres botones con su marco |
+| Abrir OPCIONES | panel con los seis controles y sus valores leídos del motor |
+| Los desplegables | 1920x1080 / Ventana / Alto / 120 rellenados solos |
+
+### Lo que el menú deja abierto
+
+- **Ningún botón se ha pulsado con el ratón.** Los grafos están verificados y
+  el panel se abre llamando al widget, pero el `LocalPlayer` no se alcanza
+  desde Python y no se puede inyectar input de Enhanced Input.
+- **El modo de ventana no se lee al abrir**, solo se escribe al aplicar: el
+  desplegable sale siempre en el mismo sitio aunque el juego esté en otro modo.
+- **No hay opciones de audio**, porque no hay audio en el proyecto.
+- **La sensibilidad se guarda pero nadie la usa todavía**: falta multiplicarla
+  en el input de cámara.
+
+## La escena estaba a oscuras: dos luces estáticas sin construir
+
+El astronauta salía casi negro en todas las capturas de PIE, y llevaba varias
+tandas anotado como cabo suelto. No era el material ni la animación: el
+`DirectionalLight` y el `SkyLight` del sandbox eran **estáticos y sin
+iluminación construida**, así que no aportaban nada a un personaje que se mueve.
+
+| Actor | Antes | Ahora |
+|---|---|---|
+| `DirectionalLight` | intensidad 10, **estacionaria** | 7,0, **móvil**, color (255, 250, 240), rotación pitch −38° yaw −55° |
+| `SkyLight` | estacionaria, sin construir | **móvil**, intensidad 1,6, escena capturada una vez |
+
+Con eso el personaje se lee y los cubos proyectan sombra, visto en la captura.
+
+**Ojo con `real_time_capture`.** Encenderlo sin un `SkyAtmosphere`, una nube
+volumétrica o una malla de cielo marcada `IsSky` pinta un aviso rojo en
+pantalla y captura negro: la luz de cielo no tiene de dónde sacar color. Se
+probó encendido y el aviso salía en todas las capturas de PIE; quedó apagado,
+con una captura única al guardar.
+
+**Y una trampa de medida que conviene no repetir: `CaptureEditorImage` NO sigue
+a la cámara de la partida.** En las capturas del sandbox la vida bajaba de 100 a
+59 mientras el encuadre no se movía ni un píxel: lo que sale es el visor del
+editor con el HUD encima. Para juzgar el encuadre del juego hace falta una
+captura de la ventana (`app_screenshot`) o jugar.
+
+## La cámara se metía dentro del personaje
+
+Reportado con una captura en la que **el guante llenaba la esquina** y el resto
+del cuerpo quedaba fuera de cuadro. No era el encuadre escrito: medido en PIE,
+
+| Medida | Valor |
+|---|---|
+| Brazo de cámara pedido | 230 cm |
+| **Distancia real cámara → personaje** | **147,6 cm** |
+
+El `SpringArm` lleva prueba de colisión, y al acercarse a una caja acorta el
+brazo. El problema es que **el desplazamiento lateral no se acorta con él**: a
+147 cm el semiancho del cuadro es 99 cm, así que 45 cm de offset son el 45% y
+el personaje se va al borde. Cuanto más se arrima la cámara, peor el encuadre,
+justo al revés de lo que se querría.
+
+Se corrige por los dos lados:
+
+| | Antes | Ahora |
+|---|---|---|
+| `SocketOffsetAim` | (0, 45, 8) | **(0, 28, 10)** |
+| `SocketOffsetReady` | (0, 32, 6) | **(0, 20, 8)** |
+| `ProbeSize` del brazo | 12 (el de serie) | **5**, puesto en `Resolver()` |
+
+Con 28 de offset, incluso con el brazo acortado a 147 el personaje queda al 28%
+del centro, dentro del cuadro. La sonda de 5 cm hace además que el brazo ceda
+solo ante geometría de verdad y no ante un roce.
+
+**La medida que lo delató no fue la captura, fue la distancia.** A ojo parecía
+un problema de offset; el número dijo que el brazo valía 147 cuando se había
+pedido 230, y eso cambia el diagnóstico entero.
+
+## Pase de optimización: las texturas del blaster
+
+Las cinco texturas del blaster placeholder entraban a **4096²**. Para un arma
+de 22 cm en pantalla eso es memoria tirada.
+
+| | Antes | Ahora |
+|---|---|---|
+| `T_Blaster_*` (5 texturas) | 4096², sin tope | tope **2048** |
+| VRAM estimada | ~109 MB | ~27 MB |
+
+Va en `MaxTextureSize` y no reimportando: **el fuente se queda intacto**, que
+es la regla 1 del proyecto, y subirlas otra vez el día que haga falta es
+cambiar un número.
+
+Las texturas de planeta de 8K **no se tocaron**: no están en el registro de
+assets bajo `/Game/SpaceMount` y hay que localizarlas a mano en
+`Contenido planetas pruebas`. Sigue pendiente.

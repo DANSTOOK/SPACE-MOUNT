@@ -85,13 +85,13 @@ protected:
 	 * 36% del centro: en el tercio izquierdo, con el arma a la vista.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Guardia", meta = (ClampMin = "0.0", Units = "Centimeters"))
-	float ArmLengthAim = 220.0f;
+	float ArmLengthAim = 230.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Guardia", meta = (ClampMin = "5.0", ClampMax = "170.0", Units = "Degrees"))
-	float FovAim = 65.0f;
+	float FovAim = 68.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Guardia")
-	FVector SocketOffsetAim = FVector(0.0f, 50.0f, 30.0f);
+	FVector SocketOffsetAim = FVector(0.0f, 28.0f, 10.0f);
 
 	/**
 	 * El encuadre de ARMA FUERA SIN APUNTAR, a medio camino entre la cadera y
@@ -105,13 +105,13 @@ protected:
 	 * boton cierra el plano del todo.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Arma fuera", meta = (ClampMin = "0.0", Units = "Centimeters"))
-	float ArmLengthReady = 300.0f;
+	float ArmLengthReady = 320.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Arma fuera", meta = (ClampMin = "5.0", ClampMax = "170.0", Units = "Degrees"))
 	float FovReady = 80.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Arma fuera")
-	FVector SocketOffsetReady = FVector(0.0f, 35.0f, 15.0f);
+	FVector SocketOffsetReady = FVector(0.0f, 20.0f, 8.0f);
 
 	/**
 	 * Velocidad de la mezcla, en unidades de FInterpTo. 10 son unas dos

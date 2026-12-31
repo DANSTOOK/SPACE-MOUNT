@@ -52,6 +52,12 @@ void UAimCameraComponent::Resolver()
 			FovHip = Camara->FieldOfView;
 		}
 		bReposoLeido = true;
+
+		// La sonda del brazo venia a 12 cm de radio: con el personaje pegado a una
+		// caja la camara se metia hasta 147 cm en vez de los 230 pedidos, y a esa
+		// distancia el desplazamiento lateral saca al personaje del cuadro. Con 5
+		// el brazo solo cede ante geometria de verdad.
+		Brazo->ProbeSize = 5.0f;
 	}
 }
 
