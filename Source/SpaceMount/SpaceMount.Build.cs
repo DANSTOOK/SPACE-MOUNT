@@ -16,6 +16,8 @@ public class SpaceMount : ModuleRules
 			"AIModule",
 			"GameplayTasks",
 			"NavigationSystem",
+			// El catalogo de items se construye preguntando al registro de assets
+			"AssetRegistry",
 			// Slate: el umbral de arrastre del inventario solo se toca desde aqui
 			"Slate",
 			"SlateCore"

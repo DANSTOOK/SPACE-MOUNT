@@ -36,6 +36,7 @@ public:
 	virtual bool Interact_Implementation(AActor* Interactor) override;
 	virtual bool CanInteract_Implementation(AActor* Interactor) const override;
 	virtual FText GetInteractionPrompt_Implementation() const override;
+	virtual bool OpensPanel_Implementation() const override { return true; }
 	//~ End IInteractableInterface
 
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Container")

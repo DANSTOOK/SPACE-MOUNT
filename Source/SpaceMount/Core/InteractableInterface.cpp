@@ -14,6 +14,12 @@ bool IInteractableInterface::CanInteract_Implementation(AActor* Interactor) cons
 	return Interactor != nullptr;
 }
 
+bool IInteractableInterface::OpensPanel_Implementation() const
+{
+	// Por defecto no: la mayoria de interactuables (los pickups) se resuelven al vuelo.
+	return false;
+}
+
 FText IInteractableInterface::GetInteractionPrompt_Implementation() const
 {
 	return LOCTEXT("DefaultPrompt", "Interactuar");

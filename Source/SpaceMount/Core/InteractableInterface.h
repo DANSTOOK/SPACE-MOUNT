@@ -34,6 +34,19 @@ public:
 	bool CanInteract(AActor* Interactor) const;
 	virtual bool CanInteract_Implementation(AActor* Interactor) const;
 
+	/**
+	 * Verdadero si interactuar con esto ABRE un panel (cofre, estacion de crafteo,
+	 * terminal) en vez de resolverse en el acto (recoger del suelo).
+	 *
+	 * Existe para que el personaje reparta sus teclas por lo que el objetivo HACE y
+	 * no por la clase que tiene: la tecla de abrir pregunta esto, en vez de castear
+	 * a AStorageContainerBase o mirar si lleva un UInventoryComponent. Un dron o una
+	 * terminal que lo devuelvan true funcionan sin tocar el personaje.
+	 */
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Space Mount|Interaction")
+	bool OpensPanel() const;
+	virtual bool OpensPanel_Implementation() const;
+
 	/** Texto que la UI muestra al apuntar/acercarse. Ej: "Recoger Helio-3 x3". */
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Space Mount|Interaction")
 	FText GetInteractionPrompt() const;

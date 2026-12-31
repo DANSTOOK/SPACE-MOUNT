@@ -16,7 +16,7 @@ No se escribe lógica narrativa, cinemáticas ni misiones de los 3 capítulos to
 | 2 | Armas láser y daño | **Verificado en PIE**: disparo, enemigos, botín, desenfundar; ver más abajo |
 | 2b | Retrato y HUD de vida | **En el HUD**, con el retrato renderizado en Blender |
 | 2c | Muerte, reaparicion y tres animaciones de caida | **Verificado en PIE**, con fisica de ragdoll horneada |
-| 3 | Crafteo | No empezado |
+| 3 | Crafteo | **Verificado en PIE**: 7 recetas, banco de trabajo y panel |
 
 ## Decisión de arquitectura: componentes estándar, no GAS
 
@@ -70,7 +70,8 @@ tecla. Si cambia el nombre o la cantidad, el aviso cambia sin tocar la UI.
 | Tecla | Acción |
 |---|---|
 | **F** | Recoger del suelo, y pasar la casilla marcada al otro inventario (`IA_Interact`) |
-| **E** | Abrir y cerrar la mochila, y abrir y cerrar el cofre que estés mirando (`IA_Inventory`) |
+| **E** | Abrir y cerrar la mochila, y abrir y cerrar el cofre o el banco que estés mirando (`IA_Inventory`) |
+| **C** | Abrir y cerrar el panel de fabricación a mano (`IA_Craft`) |
 | **1**–**9** | Elegir ranura de la barra rápida (`IA_HotbarSlot`) |
 | **Rueda** | Pasar de ranura en ranura (`IA_HotbarCycle`) |
 | WASD | Mover |
@@ -2326,6 +2327,71 @@ casilla sigue siendo `Visible` —la trampa clásica que mata los eventos de
 ratón—, `OnDragDetected` devuelve operación sólo con la casilla ocupada, y el
 fantasma ya nace con su ítem.
 
+
+## El pase de tester del bloque 2
+
+Primer pase completo en partida, con ratón de verdad. Dos cosas lo hicieron
+posible y conviene saberlas: la sesión de Windows estaba desbloqueada, así que
+el ratón sintético ya no lo frena UIPI, y las capturas salen de
+`app_screenshot` sobre la ventana del editor, no del comando `shot` —con el
+ratón libre `shot` captura el **visor del editor**, no la partida, y
+`HighResShot` sale sin interfaz.
+
+### Lo que el pase encontró: el medidor no volvía al reaparecer
+
+El arreglo de esta misma tanda —apagar el medidor del arma al morir— **dejaba
+un agujero nuevo**: `AlReaparecer` no lo volvía a encender. Como reaparecer no
+cambia lo que llevas en la mano, volvías con el arma fuera y la esquina vacía,
+y seguía así hasta enfundar y desenfundar.
+
+Se ve en la captura y no en el código: `IsDrawn` era cierto y la silueta estaba
+`Collapsed`. `AlReaparecer` pregunta ahora al `UEquipComponent` y la enciende si
+el arma sigue fuera. **Un arreglo de visibilidad necesita el camino de vuelta**,
+y eso es justo lo que un pase de tester pilla y una lectura del grafo no.
+
+### Lo verificado, con números
+
+| Caso | Resultado |
+|---|---|
+| Coger la pistola del suelo con `RecogerDelSuelo` | ranura **0**, `HasEquippable` cierto |
+| Desenfundar | `IsDrawn` cierto, el arma en la mano |
+| Disparar | el calor sube, medidor **verde** en su esquina |
+| Morir con el arma fuera | medidor apagado, «HAS MUERTO» en pantalla |
+| Reaparecer | vida **100**, andando, mochila intacta, **medidor de vuelta** |
+| Daño al enemigo | 60 → **35** con 25, muere al siguiente |
+| Botín al morir | pickups **5 → 8** |
+| Mochila | 40 casillas, **8 columnas visibles**, peso en la cabecera |
+| Barra rápida | 9 ranuras con icono, cantidad y número de tecla |
+
+### El arrastre con ratón, por fin probado
+
+Era el pendiente más viejo del inventario. Hecho con ratón real sobre la
+partida, no llamando al C++:
+
+| Gesto | Resultado |
+|---|---|
+| Arrastrar a casilla vacía | Moscovio pasa de la **9** a la **11** |
+| Clic derecho para partir | 7 → **3 y 4** |
+| Arrastrar a TIRAR | sale de la mochila (12 → 11 casillas, 120,2 → **116 kg**) y aparece en el suelo: Cristal de silicio **x7 a escala 0,60** |
+| Fantasma bajo el ratón | se ve, con su icono |
+
+**El arrastre sintético necesita pausas.** Los primeros intentos movían el ratón
+de golpe y solo quedaba la casilla marcada: Slate no llega a procesar el
+recorrido si los eventos entran en el mismo milisegundo. Con esperas de 0,2-0,4 s
+entre movimientos sale a la primera. Nada de esto es un fallo del juego, pero
+quien repita la prueba perderá media hora si no lo sabe.
+
+### Lo que el pase deja abierto
+
+- **En el mapa solo hay 6 pickups**, no los 21 + 3 que decía este documento.
+  Conviene mirar si el nivel se guardó después de recogerlos.
+- **El sobrecalentamiento completo no se pudo medir por script**: `FireInterval`
+  es `EditDefaultsOnly` y no se puede bajar en la instancia, así que diez
+  disparos seguidos piden diez llamadas separadas. Los números de la tabla del
+  calor siguen siendo los de la tanda anterior.
+- **Cofres, zoom de apuntar y teclado real sin probar** en este pase.
+- **El astronauta se sigue viendo casi negro**: la iluminación del sandbox no
+  está construida.
 ## Muerte y reaparición
 
 El jugador ya no sigue jugando con la vida a cero. `ASpaceMountPlayerController`
@@ -2787,3 +2853,157 @@ un delegado dinámico ya atado no es un aviso: para el editor en seco. Los cuatr
   C++ y de las funciones del Blueprint.
 - **El rayo es un cilindro con material por defecto**, no un haz con Niagara, y
   no hay sonido: no hay assets de audio en el proyecto.
+
+## Bloque 3 — Crafteo (verificado en PIE)
+
+### `ItemID` necesitaba un catálogo, y no lo había
+
+La regla 4 del proyecto dice que las recetas referencian `FName ItemID`, nunca
+rutas de asset. Pero `AddItem` recibe un `UItemDataAsset*`, así que hacía falta
+alguien que tradujera de lo uno a lo otro y **no existía**: hasta ahora cada
+sitio que necesitaba un ítem ya tenía el puntero a mano.
+
+`UItemRegistry` es un `UGameInstanceSubsystem` que construye el mapa
+`ItemID → UItemDataAsset*` la primera vez que se le pregunta y lo guarda entre
+niveles. Pregunta al **registro de assets**, no al `UAssetManager`, y eso fue una
+decisión, no una casualidad: el AssetManager necesita una entrada
+`PrimaryAssetTypesToScan` en `DefaultGame.ini` que este proyecto **no tiene**, y
+sin ella devuelve una lista vacía **sin dar ningún error**. Un catálogo que se
+queda mudo y vacío es justo el fallo que no se ve hasta que una receta no
+produce nada. `UItemDataAsset::GetPrimaryAssetId` ya devuelve
+`FPrimaryAssetId("Item", ItemID)`, así que el día que se configure el ini la vía
+del AssetManager sigue abierta.
+
+La carga es **síncrona**: son 23 data assets y sus mallas e iconos son soft
+refs, así que no arrastra el arte.
+
+### La tabla y la estructura
+
+`FCraftingRecipe : FTableRowBase` con `DisplayName`, `Description`, `Inputs`
+(array de `FCraftingIngredient`), `OutputItemID`, `OutputQuantity`,
+`RequiredStation` y `bUnlockedByDefault`.
+
+**El id de la receta es el nombre de la fila, y a propósito no se repite dentro
+de la estructura.** Guardarlo en los dos sitios es garantizar que algún día no
+coincidan.
+
+`DT_CraftingRecipes` lleva siete recetas, no las dos del plan: con dos no se
+prueba ni el filtro de estación ni el desbloqueo.
+
+| Receta | Entra | Sale | Estación | Conocida |
+|---|---|---|---|---|
+| KitParches | Chatarra x2 | Kit de parches | — | sí |
+| CeldaEnergia | Helio-3 x1, Chatarra x1 | Célula de energía | — | sí |
+| CartuchoOxigeno | Hielo de agua x2, Chatarra x1 | Cartucho de oxígeno | — | sí |
+| PlacaDeCircuito | Cristal de silicio x2, Chatarra x1 | Placa de circuito | Banco | sí |
+| AleacionTitanio | Regolito x3, Helio-3 x1 | Aleación de titanio | Banco | sí |
+| BotiquinBRP | Kit de parches x2, Estimulante x1 | Botiquín BRP | Banco | sí |
+| BalizaRescate | Placa x1, Célula x1, Aleación x2 | Baliza de rescate | Banco | **no** |
+
+Las tres últimas encadenan: lo que fabricas es materia prima de lo siguiente.
+
+### Un solo sitio decide si se puede fabricar
+
+`UCraftingComponent` tiene una función privada, `Impedimento()`, y **`CanCraft`,
+`Craft` y la UI la llaman todos**. Con la comprobación duplicada, el botón y el
+crafteo real acaban discrepando: el botón se ve activo y al pulsarlo no pasa
+nada, que es el peor de los dos fallos posibles.
+
+El orden de las comprobaciones importa: primero la estación (es lo accionable:
+«ve al banco»), luego los materiales, luego que el resultado exista en el
+catálogo, y **al final que quepa en la mochila**. Esa última va antes de quitar
+nada, igual que los cofres preguntan antes de mover: una receta que falla no
+puede comerse los materiales.
+
+`GetRecipeViews` devuelve `FCraftingRecipeView`, que lleva ya resuelto el ítem
+de salida, cuánto tienes de cada ingrediente y el texto del impedimento. **La UI
+no toca la tabla ni el catálogo**, igual que la rejilla del inventario solo
+recorre `GetSlots()`.
+
+En una estación se listan **también las recetas de mano**: estar en el banco no
+puede quitarte lo que ya podías hacer de pie.
+
+### El banco de trabajo
+
+`ACraftingStationBase` es el espejo de `AStorageContainerBase`: malla estática,
+esfera de 320 cm, se registra solo en el `UInteractorComponent` por overlap, y
+**no abre la UI** — emite `BP_OnOpened` y el Blueprint decide. `StationID` es
+`EditAnywhere` por el mismo motivo que `NumSlots` en los cofres: dos bancos
+distintos en el mismo mapa sin crear dos Blueprints.
+
+### La E no abría el banco, y la causa era de diseño
+
+Montado todo, el panel se abría llamando al C++ y **no pulsando E**. El
+manejador de la tecla llamaba a `TryInteract` solo si el objetivo llevaba un
+`UInventoryComponent`; el banco no lleva ninguno, así que delante del banco la E
+abría la mochila.
+
+La salida fácil era castear a `ACraftingStationBase` en el personaje. Se
+descartó: la regla 2 del proyecto existe para que un dron o una terminal nuevos
+funcionen sin tocar al personaje, y un cast por cada tipo nuevo la rompe.
+
+`IInteractableInterface` tiene ahora **`OpensPanel()`**, `BlueprintNativeEvent`
+con implementación por defecto `false`. El cofre y el banco la sobrescriben a
+`true`; el pickup se queda en `false`. El personaje ya no pregunta «¿qué eres?»
+sino «¿tú te abres?».
+
+| CDO | `OpensPanel` |
+|---|---|
+| `BP_CraftingStation` | **true** |
+| `BP_StorageContainer` | **true** |
+| `BP_Pickup_Base` | **false** |
+
+**En el DSL, una llamada de interfaz es `(message ...)`, no `(\`Interfaz.Fn\` ...)`.**
+La segunda forma crea el nodo de *implementación*, cuyo pin `self` es del tipo
+de la interfaz y no acepta un `Actor`; el error lo dice sin rodeos
+(«types are incompatible»). Lo correcto es
+``(bind _x (message `InteractableInterface.OpensPanel` _actor))``.
+
+### El panel
+
+`WBP_Crafting` es una lista; `WBP_CraftingRecipe` es la fila, con icono del
+resultado, nombre, cantidad, los ingredientes con «tienes/necesitas» y el botón.
+Cuando falta algo, la fila se tiñe de rojo apagado, el botón se deshabilita y
+sale el texto del impedimento en ámbar.
+
+Se suscribe a **`OnInventoryUpdated`, no a `OnItemCrafted`**: fabricar gasta y
+mete cosas en la mochila, así que con una sola suscripción la lista también se
+repinta al recoger un material del suelo.
+
+La E abre y cierra, como el cofre, y al salir del radio el panel se cierra solo
+(`OnComponentEndOverlap`), pero **solo si lo abierto es esa estación**.
+
+### Comprobado en PIE
+
+Los materiales se recogieron con `RecogerDelSuelo`, la función de la tecla F,
+sobre los seis montones nuevos del mapa; nada se dio por código.
+
+| Caso | Resultado |
+|---|---|
+| Kit de parches a mano | Chatarra **26 → 24**, kits **5 → 6** |
+| Placa de circuito sin banco | `false`, y **no se gasta nada** |
+| La misma, en el banco | Cristal **6 → 4**, placas **0 → 1** |
+| Aleación x2 de una vez | Regolito **9 → 3**, Helio-3 **14 → 12**, aleaciones **0 → 2** |
+| Receta bloqueada | No sale en la lista y `Craft` devuelve `false` |
+| Tras `UnlockRecipe` | Sale, bloqueada por «Faltan materiales: CeldaEnergia x1» |
+| E delante del banco | `OpensPanel` cierto → panel con **6 recetas**, estación `Banco` |
+| E otra vez | Se cierra, y el ratón vuelve al juego |
+| Fabricar con el panel abierto | La fila pasa de «Regolito 9/3» a **«0/3»**, botón gris y aviso |
+
+### Lo que el crafteo deja abierto
+
+- **El clic real en FABRICAR no se ha probado.** El grafo del botón está
+  verificado (llama a `Craft` con el `MiRecetaID` y el `MiEstacion` de su fila,
+  los dos releídos en partida) y `Craft` está probado, pero nadie ha pulsado el
+  botón con el ratón. El control en segundo plano no alcanza la ventana del
+  editor y forzarlo exige tomar la pantalla del usuario.
+- **No hay estaciones distintas.** Solo existe `Banco`; `RequiredStation` admite
+  cualquier nombre, pero no hay ni forja ni laboratorio.
+- **Fabricar no cuesta tiempo ni hace ruido.** Es instantáneo, sin barra de
+  progreso, sin animación y sin sonido. `OnItemCrafted` está libre para eso.
+- **No hay cantidad en la UI.** El botón fabrica de una en una; `Craft` acepta
+  `Times` y `GetMaxCraftable` ya dice cuántas caben, pero el panel no los usa.
+- **El desbloqueo no se guarda.** `UnlockRecipe` vive en memoria: al reiniciar,
+  las recetas vuelven a su `bUnlockedByDefault`.
+- **`UItemRegistry` carga los 23 ítems de golpe** la primera vez. Con un
+  catálogo de cientos habrá que pasar a carga diferida.
