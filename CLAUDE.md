@@ -3297,3 +3297,75 @@ cambiar un número.
 Las texturas de planeta de 8K **no se tocaron**: no están en el registro de
 assets bajo `/Game/SpaceMount` y hay que localizarlas a mano en
 `Contenido planetas pruebas`. Sigue pendiente.
+
+## Con un panel abierto no se dispara
+
+El clic izquierdo llegaba a `IA_Fire` estuviera la mochila abierta o no, así
+que se disparaba a través del inventario, del cofre, del banco y de la pausa.
+Lo mismo el clic derecho, que además desenfundaba.
+
+**La señal es el ratón suelto, no el widget.** Los cuatro paneles ya hacen lo
+mismo al abrirse —`bShowMouseCursor` a cierto y `SetInputMode_GameAndUIEx`— y
+lo deshacen al cerrarse, así que `IA_Fire` e `IA_Aim` preguntan por esa bandera
+y no por «¿hay un `WBP_InventoryTest` en pantalla?». Preguntar widget por
+widget obligaría a tocar el personaje cada vez que aparezca un panel nuevo.
+
+**El `Completed` de `IA_Aim` NO se condiciona.** Si el panel se abre mientras
+mantienes el botón derecho, soltar tiene que devolver la cámara igualmente; con
+el guarda puesto ahí, el zoom se quedaría clavado.
+
+| Caso probado en PIE | `bShowMouseCursor` |
+|---|---|
+| Sin menú | **falso** → dispara |
+| Mochila abierta | **cierto** → no dispara |
+| Mochila cerrada otra vez | falso → vuelve a disparar |
+| Banco de trabajo | cierto (lo pone `WBP_Crafting.Abrir`) |
+
+## El physics asset de un cuerpo por hueso: intentado y revertido
+
+`SK_Astronaut_PhysicsAsset` son **dos cápsulas**, no un cuerpo por hueso, y eso
+estaba anotado como cabo suelto desde el bloque 2. Se intentó rehacerlo y **no
+salió**; queda aquí lo medido para no repetir el camino.
+
+**Por qué eran dos y no veinte.** No era un capricho del generador: medidas las
+transformadas de la pose de referencia, **el esqueleto está en metros**, no en
+centímetros.
+
+| Hueso | Posición local |
+|---|---|
+| `pelvis` | z = **0,95** |
+| `hand_r` | y = −0,27 |
+| `foot_r` | y = −0,38 |
+
+Con `Min Bone Size` en 20 —veinte **centímetros**, que en ese espacio son veinte
+metros— ningún hueso pasaba el filtro salvo los dos que acumulan todo. Es la
+misma rareza que obliga a escribir el agarre del blaster en décimas.
+
+**Lo que se probó.** Desde el editor de physics asset, `Min Bone Size` a 5 y
+`Create Body for All Bones` marcado: salen **28 cuerpos, 28 cápsulas y 27
+restricciones**, con la jerarquía entera (`root`, `pelvis`, las tres vértebras,
+clavículas, brazos, manos, dedos, cuello, cabeza y las dos piernas).
+
+**Y aun así no sirve.** Las cápsulas se dimensionan desde los vértices, que sí
+están en centímetros, de modo que salen unas 100 veces de más respecto al
+espacio del esqueleto: el personaje desaparece dentro de una burbuja. Medido
+trazando contra ocho huesos conocidos:
+
+| | 2 cápsulas (antes) | 28 cuerpos | 28 sin vértices de hijos |
+|---|---|---|---|
+| Huesos acertados de 8 | 1 | **2** | 2 |
+| Distancia del impacto al hueso | — | **51-79 cm** | 66-89 cm |
+
+Un impacto a 70 cm del hueso significa que el láser **acierta a medio metro del
+cuerpo**: peor que las dos cápsulas, porque regala disparos que visualmente
+fallan. Por eso se revirtió con `git checkout` y el asset queda como estaba.
+
+**El arreglo de verdad es reexportar el personaje en centímetros**, y tiene
+radio de explosión: invalidaría las nueve animaciones, las tres muertes
+horneadas, el `HandGripTransform` escrito en décimas y la compensación de
+−92,6° del `HelmetSocket`. No es un retoque; es una tanda entera.
+
+**Nada de esto afecta al daño por zona**, y esa es justo la razón de que
+`GetZoneMultiplierForShot` mida la distancia de cada hueso al segmento del
+disparo en vez de fiarse de `Hit.BoneName`. Sigue dando 62,5 en la cabeza y 15
+en el antebrazo con el asset viejo puesto.
