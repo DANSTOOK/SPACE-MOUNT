@@ -51,3 +51,4 @@ Content/Collections/
 *.bak
 *.bak[0-9]
 scratchpad/
+Art/Scripts/__pycache__/

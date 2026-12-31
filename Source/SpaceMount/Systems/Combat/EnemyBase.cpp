@@ -187,6 +187,20 @@ bool AEnemyBase::IsDead() const
 	return Health != nullptr && Health->IsDead();
 }
 
+void AEnemyBase::SetTarget(AActor* Blanco)
+{
+	// Solo avisa si cambia. El controlador llama a esto desde Enganchar, que
+	// puede repetirse mientras te tiene a la vista: sin esta guarda el gesto de
+	// haberte visto saltaria una y otra vez.
+	if (CurrentTarget == Blanco)
+	{
+		return;
+	}
+
+	CurrentTarget = Blanco;
+	BP_OnTargetChanged(Blanco);
+}
+
 bool AEnemyBase::FireAtTarget()
 {
 	if (Weapon == nullptr || CurrentTarget == nullptr || IsDead())
@@ -194,7 +208,15 @@ bool AEnemyBase::FireAtTarget()
 		return false;
 	}
 
-	return Weapon->Fire(this);
+	const bool bSalio = Weapon->Fire(this);
+	if (bSalio)
+	{
+		// Solo cuando el tiro SALE. Con el arma caliente Fire devuelve false, y
+		// un retroceso sin disparo se lee como un fallo del juego.
+		BP_OnFired();
+	}
+
+	return bSalio;
 }
 
 void AEnemyBase::GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const

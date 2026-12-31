@@ -82,6 +82,15 @@ void UAimCameraComponent::SetWeaponReady(bool bNuevoArmaFuera)
 
 	bArmaFuera = bNuevoArmaFuera;
 	AplicarRotacion(bArmaFuera);
+
+	// Sacar o guardar el arma cambia el encuadre, no solo la rotacion: hay que
+	// encender el tick aqui tambien o la camara se quedaria en el de la cadera
+	// hasta que alguien pulsara el boton derecho.
+	Resolver();
+	if (Brazo != nullptr || Camara != nullptr)
+	{
+		SetComponentTickEnabled(true);
+	}
 }
 
 void UAimCameraComponent::AplicarRotacion(bool bEnGuardia)
@@ -123,13 +132,40 @@ void UAimCameraComponent::AplicarRotacion(bool bEnGuardia)
 	}
 }
 
+void UAimCameraComponent::Destino(float& OutBrazo, float& OutFov, FVector& OutOffset) const
+{
+	// Apuntar manda sobre llevar el arma fuera, y llevarla fuera sobre la
+	// cadera. El orden importa: apuntando el arma SIEMPRE esta fuera, asi que
+	// preguntar primero por bArmaFuera dejaria el zoom sin aplicar nunca.
+	if (bApuntando)
+	{
+		OutBrazo = ArmLengthAim;
+		OutFov = FovAim;
+		OutOffset = SocketOffsetAim;
+		return;
+	}
+
+	if (bArmaFuera)
+	{
+		OutBrazo = ArmLengthReady;
+		OutFov = FovReady;
+		OutOffset = SocketOffsetReady;
+		return;
+	}
+
+	OutBrazo = ArmLengthHip;
+	OutFov = FovHip;
+	OutOffset = SocketOffsetHip;
+}
+
 void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
-	const float BrazoDestino = bApuntando ? ArmLengthAim : ArmLengthHip;
-	const float FovDestino = bApuntando ? FovAim : FovHip;
-	const FVector OffsetDestino = bApuntando ? SocketOffsetAim : SocketOffsetHip;
+	float BrazoDestino = 0.0f;
+	float FovDestino = 0.0f;
+	FVector OffsetDestino = FVector::ZeroVector;
+	Destino(BrazoDestino, FovDestino, OffsetDestino);
 
 	bool bLlegado = true;
 

@@ -94,6 +94,26 @@ protected:
 	FVector SocketOffsetAim = FVector(0.0f, 50.0f, 30.0f);
 
 	/**
+	 * El encuadre de ARMA FUERA SIN APUNTAR, a medio camino entre la cadera y
+	 * la guardia.
+	 *
+	 * Antes solo habia dos encuadres y el de guardia duraba lo que durara el
+	 * boton derecho: al soltarlo la camara volvia del todo a la cadera aunque
+	 * el blaster siguiera en la mano, asi que llevar arma no se notaba en
+	 * pantalla. Con tres estados el arma fuera ya acerca y ladea la camara
+	 * —que es lo que hace cualquier tercera persona con arma— y mantener el
+	 * boton cierra el plano del todo.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Arma fuera", meta = (ClampMin = "0.0", Units = "Centimeters"))
+	float ArmLengthReady = 300.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Arma fuera", meta = (ClampMin = "5.0", ClampMax = "170.0", Units = "Degrees"))
+	float FovReady = 80.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Arma fuera")
+	FVector SocketOffsetReady = FVector(0.0f, 35.0f, 15.0f);
+
+	/**
 	 * Velocidad de la mezcla, en unidades de FInterpTo. 10 son unas dos
 	 * decimas de segundo hasta quedarse dentro del margen de corte.
 	 */
@@ -117,6 +137,12 @@ private:
 
 	/** Pone en el movimiento el modo de rotacion que toca. */
 	void AplicarRotacion(bool bEnGuardia);
+
+	/**
+	 * El encuadre al que toca ir. Un solo sitio lo decide, para que el Tick no
+	 * repita la escalera de estados tres veces, una por propiedad.
+	 */
+	void Destino(float& OutBrazo, float& OutFov, FVector& OutOffset) const;
 
 	UPROPERTY()
 	TObjectPtr<USpringArmComponent> Brazo;

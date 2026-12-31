@@ -3037,3 +3037,111 @@ El pico de 123,9° es el fotograma en que elige punto nuevo y empieza a girar: a
 
 **El jugador no tenía el fallo**: `BP_ThirdPersonCharacter` estaba en yaw 500 y
 `BP_Astronaut` en 360. Era solo del enemigo.
+
+## El desenfunde daba un tirón: había un fotograma sin nada
+
+Reportado como «se buguea la animación de tener el arma en la mano al apuntar».
+Medido en PIE siguiendo la altura de la muñeca fotograma a fotograma, el
+personaje subía la mano a 33,6 cm y **caía 41,1** hasta la pose de locomoción.
+
+La causa estaba en el reparto: el montaje de desenfundar sonaba en el slot
+`UpperBody` y la pose de guardia se lanzaba **en `OnMontageEnded`**, o sea
+después de que el montaje terminara de mezclar hacia fuera. Entre lo uno y lo
+otro hay un hueco en el que el brazo vuelve a la locomoción, y eso es el tirón.
+En la traza se ve literalmente un fotograma con `montaje: null`.
+
+**La guardia ha dejado de ser un montaje.** Ahora es una capa del propio
+AnimGraph: un `SequencePlayer` con `A_Astronaut_Aim` entra por un
+`LayeredBoneBlend` filtrado en `clavicle_r` y `clavicle_l`, y un `TwoWayBlend`
+con **alfa booleano** (`bWeaponReady`, 0,25 s de entrada y 0,3 de salida)
+decide si se aplica. El slot `UpperBody` se monta **encima** de esa mezcla, así
+que el montaje de desenfundar sale mezclando hacia la guardia y no hacia la
+locomoción.
+
+| Medido en PIE | Antes | Ahora |
+|---|---|---|
+| Pico de la muñeca al desenfundar | 33,6 cm | 32,4 cm |
+| **Caída tras el pico** | **41,1 cm** | **2,8 cm** (la respiración de la pose) |
+| Mano un segundo después | −6,8 cm | **29,6 cm**, sostenida |
+
+**Un montaje para la guardia no podía funcionar, y la razón no es evidente.**
+Lo intenté primero con un slot propio, `Guardia`, por debajo del de
+`UpperBody`. El slot funciona —probado suelto, la mano sube a 30 cm y se
+queda—, pero `PlayAnimMontage` **para todos los montajes de su mismo grupo**, y
+los dos slots viven en el grupo por defecto: el desenfunde mataba la guardia al
+empezar. Por eso la guardia tiene que estar fuera del sistema de montajes.
+
+### La cámara tiene tres encuadres, no dos
+
+El otro reproche era que con el arma en la mano la cámara no hacía nada. Era
+cierto: el zoom estaba atado a **mantener** el botón derecho, y al soltarlo la
+cámara volvía del todo a la cadera aunque el blaster siguiera empuñado.
+
+`UAimCameraComponent` tiene ahora un estado intermedio, y un solo sitio
+—`Destino()`— decide a cuál ir, para que el Tick no repita la escalera tres
+veces:
+
+| Estado | Brazo | FOV | Offset |
+|---|---|---|---|
+| Cadera, sin arma | 400 | 90 | (0, 0, 0) |
+| **Arma fuera, sin apuntar** | **300** | **80** | **(0, 35, 15)** |
+| Apuntando | 220 | 65 | (0, 50, 30) |
+
+El orden de las comprobaciones importa: apuntando el arma SIEMPRE está fuera,
+así que preguntar antes por `bArmaFuera` dejaría el zoom sin aplicarse nunca.
+`SetWeaponReady` también enciende el Tick, porque ahora sacar el arma mueve la
+cámara y no solo la rotación.
+
+Verificado en PIE: 400/90 en reposo → 220/65 apuntando → **300/80 al soltar el
+botón con el arma en la mano** → 400/90 al enfundar.
+
+## Tres animaciones nuevas para el enemigo
+
+`A_Astronaut_Fire` (8 fotogramas), `_Hit` (12) y `_Alert` (16) viven en
+`Animations/Combat/`. Se generan en `Art/Scripts/enemigo_animaciones.py`.
+
+**Se construyen SOBRE la pose de guardia, no sobre el reposo.** El script lee la
+guardia evaluando `A_Aim` en su primer fotograma y escribe cada clave como un
+delta sobre ella, con el primer y el último fotograma a delta cero. Así el
+desvío entre el primer fotograma y el último es **0,00 cm en las tres**, y el
+montaje entra y sale sin salto.
+
+| Clip | Qué es | Recorrido de la muñeca |
+|---|---|---|
+| `A_Fire` | retroceso: dos fotogramas de golpe, seis de vuelta | 6,7 cm |
+| `A_Hit` | respingo, con la cabeza llegando un fotograma tarde | 15,5 cm |
+| `A_Alert` | se yergue y gira la cabeza hacia ti | 7,4 cm |
+
+Los ganchos que las disparan son de C++ y por evento, no por temporizador:
+`AEnemyBase::BP_OnFired()` salta **solo cuando el tiro sale** (con el arma
+caliente `Fire` devuelve false, y un retroceso sin disparo se lee como un
+fallo), y `SetTarget` dejó de ser inline para avisar a `BP_OnTargetChanged`
+**solo cuando el blanco cambia de verdad**: el controlador llama a `Enganchar`
+repetidamente mientras te ve, y sin esa guarda el gesto saltaría en bucle. El
+respingo se engancha al `OnHealthChanged` que ya existía.
+
+Verificado en PIE sobre un enemigo quieto: el disparo mueve la mano **38,9 cm**
+y vuelve a **0,1 cm** de donde estaba; el impacto, 42,3 cm.
+
+### Dos cosas que conviene saber antes de medir animación
+
+- **Un esqueleto que no se renderiza no refresca sus huesos.** Con el jugador a
+  9000 cm, `get_socket_transform` del enemigo devolvía el mismo número una y
+  otra vez y parecía que no se reproducía nada. Hay que tener al bicho en
+  cámara para medirle los huesos.
+- **`editor_play_simulate()` no es jugar.** Las variables del AnimBP se leían
+  en su valor por defecto. Para medir hay que arrancar PIE de verdad.
+
+### Lo que esto deja abierto
+
+- **El enemigo no sostiene la pose de guardia.** `bWeaponReady` se calcula en
+  `BlueprintUpdateAnimation`: para el jugador sale del `UEquipComponent` y
+  funciona, pero la rama del enemigo —un cast a `EnemyBase` y su `GetTarget`—
+  **no se ejecuta nunca**. Comprobado poniendo un `true` fijo en esa rama: el
+  enemigo seguía leyendo falso con el AnimBP actualizándose (`Speed` 160).
+  El cast no prende desde el DSL. Las tres animaciones nuevas sí se ven, porque
+  son poses absolutas que ya incluyen la guardia; lo que falta es el reposo
+  armado entre montaje y montaje.
+- **Las firmas de función de un Animation Blueprint no se pueden editar por
+  DSL** (`[signature-edit-failed]`), así que la vía de empujar el dato con una
+  función `PonerArmaLista(bool)` está cerrada por ahora.

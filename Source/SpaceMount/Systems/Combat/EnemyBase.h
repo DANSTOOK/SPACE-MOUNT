@@ -39,9 +39,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo")
 	bool IsDead() const;
 
-	/** A quien le dispara. Lo pone el controlador al verte y lo quita al perderte. */
+	/**
+	 * A quien le dispara. Lo pone el controlador al verte y lo quita al
+	 * perderte. Ya no es inline: avisa a BP_OnTargetChanged, para que la
+	 * presentacion —la pose de guardia y el gesto de haberte visto— sea por
+	 * evento y no un temporizador preguntando cada cuarto de segundo.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Space Mount|Enemigo|Combate")
-	void SetTarget(AActor* Blanco) { CurrentTarget = Blanco; }
+	void SetTarget(AActor* Blanco);
 
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo|Combate")
 	AActor* GetTarget() const { return CurrentTarget; }
@@ -66,6 +71,22 @@ protected:
 	/** Hook de presentacion: ragdoll, explosion, grito. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Enemigo", meta = (DisplayName = "On Died"))
 	void BP_OnDied(AActor* Killer);
+
+	/**
+	 * Ha soltado un tiro. Para el retroceso; el trazo y el dano ya los lleva el
+	 * arma. Solo salta cuando el disparo SALE: si el arma esta caliente o no
+	 * hay linea de tiro, no suena.
+	 */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Enemigo", meta = (DisplayName = "On Fired"))
+	void BP_OnFired();
+
+	/**
+	 * Ha cambiado a quien mira: un actor al engancharte, nulo al soltarte. El
+	 * Blueprint decide con esto si entra o sale de la pose de guardia y si
+	 * toca el gesto de haberte visto.
+	 */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Enemigo", meta = (DisplayName = "On Target Changed"))
+	void BP_OnTargetChanged(AActor* Blanco);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Space Mount|Enemigo")
 	TObjectPtr<UHealthComponent> Health;
