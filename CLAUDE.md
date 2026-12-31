@@ -3007,3 +3007,33 @@ sobre los seis montones nuevos del mapa; nada se dio por código.
   las recetas vuelven a su `bUnlockedByDefault`.
 - **`UItemRegistry` carga los 23 ítems de golpe** la primera vez. Con un
   catálogo de cientos habrá que pasar a carga diferida.
+
+## El enemigo andaba de lado: un rotador con los componentes cruzados
+
+Reportado como «al caminar, de la cadera para arriba no mira al frente». No era
+la animación ni el AnimBP: era **un número**, y de los que no dan error.
+
+`RotationRate` de `BP_Enemy_Dummy` valía `(pitch 420, yaw 0, roll 0)`. Con
+`bOrientRotationToMovement` —que es el modo en que patrulla— la rotación hacia
+la dirección de marcha está limitada por `RotationRate.Yaw`, y con **cero el
+cuerpo no gira jamás**: el enemigo se desplazaba conservando el yaw que tuviera,
+así que andaba de costado o de espaldas con el ciclo de andar de frente puesto.
+
+La causa es el orden de los componentes: **`unreal.Rotator(roll, pitch, yaw)`**,
+no `(pitch, yaw, roll)`. Un `Rotator(0, 420, 0)` escrito pensando en «yaw 420»
+guarda **pitch 420**. Caí en la misma trampa al intentar arreglarlo en caliente
+y la medición no se movió, que es lo que la delató.
+
+Medido en PIE, con el jugador lejos para que patrullen de verdad:
+
+| Desvío entre el cuerpo y la dirección en la que anda | Antes | Ahora |
+|---|---|---|
+| Medio, patrullando (37 muestras) | **82,3°** | **7,4°** |
+| Peor caso | 110° sostenido | 123,9° (el instante del giro) |
+| Respecto al blanco, en combate | — | **0,0°** |
+
+El pico de 123,9° es el fotograma en que elige punto nuevo y empieza a girar: a
+420°/s el giro se ve, que es lo que se quiere, en vez de un salto instantáneo.
+
+**El jugador no tenía el fallo**: `BP_ThirdPersonCharacter` estaba en yaw 500 y
+`BP_Astronaut` en 360. Era solo del enemigo.
