@@ -2383,8 +2383,18 @@ quien repita la prueba perderá media hora si no lo sabe.
 
 ### Lo que el pase deja abierto
 
-- **En el mapa solo hay 6 pickups**, no los 21 + 3 que decía este documento.
-  Conviene mirar si el nivel se guardó después de recogerlos.
+- **Los 6 pickups del pase eran los que quedaban, no los que hay.** Contados
+  en el mundo de juego son **15**, mas tres cofres: ocho montones del
+  sandbox, los seis del crafteo y un moscovio suelto. La pistola no sale en
+  esa cuenta porque ya estaba recogida. Los 6 de la tanda anterior salieron
+  de contar a media partida, con varios montones ya en la mochila. Lo que sí
+  es falso es el 21 + 3 que decía este documento.
+
+  **Y el .umap no se puede auditar con `strings`.** El paquete va comprimido,
+  así que sólo asoman algunos nombres de actor: salieron 12 de los 15 que hay
+  de verdad. Para contar actores, el editor; el fichero no sirve. Está además
+  en Git LFS, de modo que `git show <commit>:<mapa>` devuelve el puntero de
+  130 bytes y no el nivel: comparar versiones pide `git lfs`.
 - **El sobrecalentamiento completo no se pudo medir por script**: `FireInterval`
   es `EditDefaultsOnly` y no se puede bajar en la instancia, así que diez
   disparos seguidos piden diez llamadas separadas. Los números de la tabla del
