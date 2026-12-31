@@ -21,7 +21,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnItemUsed, UItemDataAsset*, Item,
  * porque el arma se genera y se destruye al cambiar de ranura: la UI no puede
  * suscribirse a algo que desaparece. El componente vive lo que vive el peon.
  */
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnHitConfirmed, AActor*, Blanco, bool, bMortal);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnHitConfirmed, AActor*, Blanco, bool, bMortal, float, MultiplicadorZona);
 
 /** El calor del arma que llevas, reemitido por la misma razon que el acierto. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnWeaponHeatChanged, int32, Disparos, int32, Tope, bool, bSobrecalentada);
@@ -145,7 +145,7 @@ private:
 	/** A la cadera: sigue siendo tuyo, pero no dispara. */
 	/** Reenvia el acierto del arma de turno como propio. */
 	UFUNCTION()
-	void HandleTargetHit(AActor* Blanco, bool bMortal);
+	void HandleTargetHit(AActor* Blanco, bool bMortal, float MultiplicadorZona);
 
 	UFUNCTION()
 	void HandleHeatChanged(int32 Disparos, int32 Tope, bool bSobrecalentada);

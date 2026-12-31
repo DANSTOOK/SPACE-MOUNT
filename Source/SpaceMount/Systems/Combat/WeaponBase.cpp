@@ -5,6 +5,9 @@
 #include "Systems/Combat/DamageTypes.h"
 #include "Systems/Combat/HealthComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Engine/StaticMesh.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Engine/World.h"
 #include "Engine/EngineTypes.h"
 #include "Kismet/GameplayStatics.h"
@@ -29,6 +32,112 @@ AWeaponBase::AWeaponBase()
 	MeshComponent->SetGenerateOverlapEvents(false);
 
 	DamageTypeClass = UDamageType_Laser::StaticClass();
+
+	// El rayo es un cilindro del motor, no un asset nuestro: /Engine/BasicShapes
+	// esta siempre ahi y asi el arma no arrastra contenido que haya que crear
+	// antes de poder disparar. Mide 100 cm de alto y 50 de radio, asi que la
+	// escala de abajo lo lleva al grosor y al largo que toquen.
+	BeamMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Rayo"));
+	BeamMesh->SetupAttachment(MeshComponent);
+	BeamMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	BeamMesh->SetGenerateOverlapEvents(false);
+	BeamMesh->SetCastShadow(false);
+	BeamMesh->SetHiddenInGame(true);
+	// Que no se mueva con la mano: se coloca en coordenadas de mundo entre el
+	// canyon y el impacto, y heredar la rotacion del arma lo torceria.
+	BeamMesh->SetUsingAbsoluteLocation(true);
+	BeamMesh->SetUsingAbsoluteRotation(true);
+	BeamMesh->SetUsingAbsoluteScale(true);
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cilindro(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	if (Cilindro.Succeeded())
+	{
+		BeamMesh->SetStaticMesh(Cilindro.Object);
+	}
+
+	MuzzleFlash = CreateDefaultSubobject<UPointLightComponent>(TEXT("Fogonazo"));
+	MuzzleFlash->SetupAttachment(MeshComponent);
+	MuzzleFlash->SetVisibility(false);
+	MuzzleFlash->SetCastShadows(false);
+	MuzzleFlash->SetAttenuationRadius(260.0f);
+	MuzzleFlash->SetIntensity(9000.0f);
+
+	ImpactFlash = CreateDefaultSubobject<UPointLightComponent>(TEXT("Impacto"));
+	ImpactFlash->SetupAttachment(MeshComponent);
+	ImpactFlash->SetVisibility(false);
+	ImpactFlash->SetCastShadows(false);
+	ImpactFlash->SetAttenuationRadius(200.0f);
+	ImpactFlash->SetIntensity(5000.0f);
+	ImpactFlash->SetUsingAbsoluteLocation(true);
+}
+
+void AWeaponBase::MostrarRayo(const FVector& Desde, const FVector& Hasta, bool bImpacto)
+{
+	UWorld* const World = GetWorld();
+	if (World == nullptr)
+	{
+		return;
+	}
+
+	const FVector Delta = Hasta - Desde;
+	const float Largo = Delta.Size();
+
+	if (BeamMesh != nullptr && Largo > 1.0f)
+	{
+		// El cilindro del motor tiene su eje en Z y su origen en el CENTRO, asi
+		// que va al punto medio, mirando al blanco. FindBetweenNormals da la
+		// rotacion que lleva Z a la direccion del disparo; componerla con la
+		// rotacion del actor seria el error de siempre, porque la malla se
+		// coloca en mundo.
+		const FVector Direccion = Delta / Largo;
+		BeamMesh->SetWorldLocation(Desde + Delta * 0.5f);
+		BeamMesh->SetWorldRotation(FQuat::FindBetweenNormals(FVector::UpVector, Direccion));
+		BeamMesh->SetWorldScale3D(FVector(BeamRadius / 50.0f, BeamRadius / 50.0f, Largo / 100.0f));
+		BeamMesh->SetHiddenInGame(false);
+	}
+
+	if (MuzzleFlash != nullptr)
+	{
+		MuzzleFlash->SetWorldLocation(Desde);
+		MuzzleFlash->SetLightColor(BeamColor);
+		MuzzleFlash->SetVisibility(true);
+	}
+
+	if (ImpactFlash != nullptr)
+	{
+		// Sin impacto no hay chispazo: un tiro al vacio no ilumina nada, y
+		// encenderlo al final del alcance pondria una luz suelta en el aire.
+		if (bImpacto)
+		{
+			ImpactFlash->SetWorldLocation(Hasta);
+			ImpactFlash->SetLightColor(BeamColor);
+			ImpactFlash->SetVisibility(true);
+		}
+		else
+		{
+			ImpactFlash->SetVisibility(false);
+		}
+	}
+
+	// Un temporizador y no un Tick: el arma no tiene nada que hacer entre que
+	// el rayo se enciende y se apaga.
+	World->GetTimerManager().SetTimer(RelojRayo, this, &AWeaponBase::ApagarRayo, BeamLifetime, false);
+}
+
+void AWeaponBase::ApagarRayo()
+{
+	if (BeamMesh != nullptr)
+	{
+		BeamMesh->SetHiddenInGame(true);
+	}
+	if (MuzzleFlash != nullptr)
+	{
+		MuzzleFlash->SetVisibility(false);
+	}
+	if (ImpactFlash != nullptr)
+	{
+		ImpactFlash->SetVisibility(false);
+	}
 }
 
 bool AWeaponBase::CanFire() const
@@ -167,33 +276,51 @@ bool AWeaponBase::Fire(AActor* Shooter)
 
 	if (bImpacto && Hit.GetActor() != nullptr)
 	{
+		// El multiplicador de zona lo pone la VICTIMA, no el arma: un disparo a
+		// la cabeza vale 2,5 y a un brazo 0,6 le dispare quien le dispare. Se
+		// pregunta ANTES de aplicar el dano, porque lo que se aplica ya es el
+		// dano multiplicado: asi sigue habiendo un solo camino hacia la vida y
+		// UHealthComponent no tiene que enterarse de que existen las zonas.
+		UHealthComponent* const Vida = Hit.GetActor()->FindComponentByClass<UHealthComponent>();
+		// La linea va del canyon al FINAL de la punteria, no al punto de impacto:
+		// ese impacto cae sobre las capsulas gruesas del physics asset, asi que
+		// el segmento se cortaba antes de llegar al cuerpo y un tiro a la cabeza
+		// elegia el hombro. Medido: con la linea entera, diez de diez zonas bien.
+		const float MultiZona = (Vida != nullptr) ? Vida->GetZoneMultiplierForShot(Inicio, Fin) : 1.0f;
+		const float DanyoFinal = Damage * MultiZona;
+
 		// ApplyPointDamage y no ApplyDamage: el punto de impacto y la normal son
-		// lo que luego quiere el decal de quemadura y un posible dano por zona.
+		// lo que quieren el decal de quemadura y el dano por zona.
 		UGameplayStatics::ApplyPointDamage(
 			Hit.GetActor(),
-			Damage,
+			DanyoFinal,
 			(Fin - Inicio).GetSafeNormal(),
 			Hit,
 			Shooter != nullptr ? Shooter->GetInstigatorController() : nullptr,
 			this,
 			TipoDano);
 
-		UE_LOG(LogSpaceMountWeapon, Verbose, TEXT("Disparo de %s a %s: %.0f de dano."),
-			*GetNameSafe(this), *GetNameSafe(Hit.GetActor()), Damage);
+		UE_LOG(LogSpaceMountWeapon, Verbose, TEXT("Disparo de %s a %s en '%s': %.0f x%.2f = %.0f de dano."),
+			*GetNameSafe(this), *GetNameSafe(Hit.GetActor()), *Hit.BoneName.ToString(),
+			Damage, MultiZona, DanyoFinal);
 
 		// El marcador de impacto solo se enciende con lo que tiene vida: acertar
 		// a una caja no es acertar a nadie. Se lee DESPUES de aplicar el dano,
 		// asi que IsDead ya recoge el disparo que mata.
-		if (const UHealthComponent* const Vida = Hit.GetActor()->FindComponentByClass<UHealthComponent>())
+		if (Vida != nullptr)
 		{
-			OnTargetHit.Broadcast(Hit.GetActor(), Vida->IsDead());
+			OnTargetHit.Broadcast(Hit.GetActor(), Vida->IsDead(), MultiZona);
 		}
 	}
+
+	// El rayo que se ve de verdad. Antes esto era solo DrawDebugLine, que no
+	// sale en una compilacion de juego y ademas se dibuja plano encima de todo.
+	const FVector Destino = bImpacto ? Hit.ImpactPoint : Fin;
+	MostrarRayo(Inicio, Destino, bImpacto);
 
 #if ENABLE_DRAW_DEBUG
 	if (bDrawDebugTrace)
 	{
-		const FVector Destino = bImpacto ? Hit.ImpactPoint : Fin;
 		DrawDebugLine(World, Inicio, Destino, FColor(255, 70, 40), false, 0.35f, 0, 1.5f);
 		if (bImpacto)
 		{

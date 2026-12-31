@@ -78,6 +78,24 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|IA|Patrulla", meta = (ClampMin = "0.0", Units = "Seconds"))
 	float PatrolPause = 1.8f;
 
+	/**
+	 * A que distancia se planta cuando te ve. Mas lejos que esto, avanza; mas
+	 * cerca, se queda quieto y dispara.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|IA|Combate", meta = (ClampMin = "100.0", Units = "Centimeters"))
+	float CombatDistance = 700.0f;
+
+	/**
+	 * Falso = al verte se planta en el sitio y no se mueve mas.
+	 *
+	 * Estaba asi de serie, y era el fallo: Enganchar llamaba a StopMovement, de
+	 * modo que el enemigo NUNCA disparaba andando. Se paraba en seco, giraba y
+	 * entonces tiraba, lo que desde fuera se lee como que no dispara mientras
+	 * camina. Ahora avanza y dispara a la vez.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|IA|Combate")
+	bool bAdvancesInCombat = true;
+
 	/** Falso = se queda clavado donde este. Util para un centinela. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|IA|Patrulla")
 	bool bPatrols = true;
@@ -97,6 +115,9 @@ private:
 
 	UFUNCTION()
 	void Disparar();
+
+	/** Acerca o planta al enemigo segun lo lejos que estes. */
+	void ReposicionarEnCombate();
 
 	/** Elige un punto alcanzable al azar y anda hasta el. */
 	UFUNCTION()

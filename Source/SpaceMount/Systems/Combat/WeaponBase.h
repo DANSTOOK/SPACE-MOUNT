@@ -8,6 +8,8 @@
 
 class UStaticMeshComponent;
 class UDamageType;
+class UPointLightComponent;
+class UMaterialInterface;
 
 /** Aviso de disparo para la presentacion: destello, sonido, decal. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnWeaponFired, const FHitResult&, Hit, bool, bImpacto);
@@ -15,9 +17,11 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnWeaponFired, const FHitResult&, 
 /**
  * Solo salta cuando el trazo da en algo que tiene UHealthComponent. Dar a una
  * caja no es acertar a nadie, y el marcador de impacto tiene que distinguirlo.
- * bMortal dice si ese disparo lo ha matado.
+ * bMortal dice si ese disparo lo ha matado, y MultiplicadorZona por donde
+ * entro: 2,5 en la cabeza, 0,6 en un brazo. La UI lo usa para pintar el
+ * marcador de otro color en un critico; el danyo ya viene multiplicado.
  */
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnTargetHit, AActor*, Blanco, bool, bMortal);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnTargetHit, AActor*, Blanco, bool, bMortal, float, MultiplicadorZona);
 
 /** El calor del arma ha cambiado: un disparo mas, o ya se ha enfriado. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnHeatChanged, int32, Disparos, int32, Tope, bool, bSobrecalentada);
@@ -178,6 +182,38 @@ protected:
 	 * La escala se deja fuera: la lleva la malla, y mezclarla aqui repetiria el
 	 * lio de escalas del casco.
 	 */
+	/**
+	 * El rayo que se ve. Es un cilindro estirado entre el canyon y el impacto,
+	 * no un sistema de particulas: una particula por disparo pide un asset de
+	 * Niagara, y un laser instantaneo es literalmente un segmento. Se enciende
+	 * al disparar y se apaga solo a los BeamLifetime segundos.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Space Mount|Arma|Efectos")
+	TObjectPtr<UStaticMeshComponent> BeamMesh;
+
+	/** Fogonazo en la boca del arma. Se apaga con el rayo. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Space Mount|Arma|Efectos")
+	TObjectPtr<UPointLightComponent> MuzzleFlash;
+
+	/** Chispazo en el punto de impacto. Va suelto para poder quedarse alli. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Space Mount|Arma|Efectos")
+	TObjectPtr<UPointLightComponent> ImpactFlash;
+
+	/** Grosor del rayo, en centimetros de radio. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Efectos", meta = (ClampMin = "0.1", Units = "Centimeters"))
+	float BeamRadius = 1.6f;
+
+	/**
+	 * Lo que dura el rayo a la vista. Un laser de verdad no dura nada, pero
+	 * por debajo de dos fotogramas no se ve en absoluto a 60 Hz.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Efectos", meta = (ClampMin = "0.01", Units = "Seconds"))
+	float BeamLifetime = 0.06f;
+
+	/** Color del rayo y de los dos destellos. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Efectos")
+	FLinearColor BeamColor = FLinearColor(1.0f, 0.22f, 0.08f, 1.0f);
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Agarre")
 	FTransform HandGripTransform;
 
@@ -204,4 +240,12 @@ private:
 
 	/** Devuelve el calor a cero y vuelve a dejar disparar. */
 	void Enfriar();
+
+	/** Coloca el cilindro entre dos puntos y enciende los destellos. */
+	void MostrarRayo(const FVector& Desde, const FVector& Hasta, bool bImpacto);
+
+	UFUNCTION()
+	void ApagarRayo();
+
+	FTimerHandle RelojRayo;
 };

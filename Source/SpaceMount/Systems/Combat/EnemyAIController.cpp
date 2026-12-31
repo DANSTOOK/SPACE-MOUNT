@@ -69,7 +69,10 @@ void AEnemyAIController::BeginPlay()
 
 	if (Percepcion != nullptr)
 	{
-		Percepcion->OnTargetPerceptionUpdated.AddDynamic(this, &AEnemyAIController::AlPercibir);
+		if (!Percepcion->OnTargetPerceptionUpdated.IsAlreadyBound(this, &AEnemyAIController::AlPercibir))
+		{
+			Percepcion->OnTargetPerceptionUpdated.AddDynamic(this, &AEnemyAIController::AlPercibir);
+		}
 	}
 }
 
@@ -135,14 +138,21 @@ void AEnemyAIController::Enganchar(AActor* Blanco)
 
 	Target = Blanco;
 
-	// Deja de patrullar: plantarse y disparar. Un enemigo que te dispara
-	// mientras sigue su paseo no se lee como que te ha visto.
+	// Deja de PATRULLAR, que es deambular al azar, pero no deja de moverse: el
+	// paseo se cambia por avanzar hacia el blanco. Antes aqui habia un
+	// StopMovement a secas y el enemigo se clavaba en el sitio nada mas verte,
+	// asi que no disparaba ni un tiro andando.
 	if (UWorld* const Mundo = GetWorld())
 	{
 		Mundo->GetTimerManager().ClearTimer(RelojPatrulla);
 	}
-	StopMovement();
+
+	// El cuerpo pasa a mirar al blanco en vez de adonde anda. Como ademas
+	// avanza HACIA el, mirar y andar coinciden, y por eso el ciclo de andar
+	// —que es solo hacia delante— sigue leyendose bien. Con un enemigo que
+	// orbitara de lado haria falta locomocion de costado, que no existe.
 	MirarPorDondeAnda(false);
+	ReposicionarEnCombate();
 
 	SetFocus(Blanco, EAIFocusPriority::Gameplay);
 
@@ -223,7 +233,43 @@ void AEnemyAIController::Disparar()
 		return;
 	}
 
+	// Recolocarse va ANTES de disparar y en el mismo reloj: asi no hace falta
+	// un segundo temporizador ni un Tick para seguirte. El coste es que la
+	// decision de acercarse se toma cada FireInterval y no cada fotograma, que
+	// para un blanco que anda a 300 cm/s sobra de lejos.
+	ReposicionarEnCombate();
+
 	Enemigo->FireAtTarget();
+}
+
+void AEnemyAIController::ReposicionarEnCombate()
+{
+	APawn* const Peon = GetPawn();
+	if (Peon == nullptr || Target == nullptr)
+	{
+		return;
+	}
+
+	if (!bAdvancesInCombat)
+	{
+		StopMovement();
+		return;
+	}
+
+	const float Distancia = FVector::Dist(Peon->GetActorLocation(), Target->GetActorLocation());
+
+	if (Distancia > CombatDistance)
+	{
+		// MoveToActor y no MoveToLocation: el blanco se mueve, y asi el camino
+		// se recalcula solo en vez de apuntar a donde estabas hace dos segundos.
+		MoveToActor(Target, /*AcceptanceRadius=*/CombatDistance * 0.9f);
+	}
+	else
+	{
+		// Ya esta a tiro: plantarse. Sin esto se te pega encima y el trazo sale
+		// desde dentro de tu capsula.
+		StopMovement();
+	}
 }
 
 void AEnemyAIController::Patrullar()

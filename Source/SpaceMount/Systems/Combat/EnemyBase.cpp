@@ -41,7 +41,15 @@ void AEnemyBase::BeginPlay()
 
 	if (Health != nullptr)
 	{
-		Health->OnDeath.AddDynamic(this, &AEnemyBase::HandleDeath);
+		// Un BeginPlay puede correr dos veces sobre el mismo actor, y atar un
+		// delegado dinamico que YA esta atado dispara el ensure
+		// «InvocationList[CurFunctionIndex] != InDelegate», que para el editor en
+		// seco. Tumbo la sesion en mitad de una prueba de PIE, y es el mismo
+		// ensure que este proyecto arrastraba sin explicacion.
+		if (!Health->OnDeath.IsAlreadyBound(this, &AEnemyBase::HandleDeath))
+		{
+			Health->OnDeath.AddDynamic(this, &AEnemyBase::HandleDeath);
+		}
 	}
 
 	if (WeaponClass != nullptr && GetWorld() != nullptr)

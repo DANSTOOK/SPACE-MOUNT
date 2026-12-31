@@ -54,6 +54,33 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Vida")
 	float GetMaxHealth() const { return MaxHealth; }
 
+	/**
+	 * Cuanto multiplica el danyo un impacto en ese hueso.
+	 *
+	 * Si el hueso no esta en la tabla se sube por el esqueleto hasta encontrar
+	 * un antepasado que si este; si no hay ninguno, devuelve 1. Un hueso vacio
+	 * —un trazo contra la capsula, que no tiene hueso— tambien da 1.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Vida|Zonas")
+	float GetZoneMultiplier(FName Bone) const;
+
+	/** Si ese impacto cuenta como critico, para el aviso de la UI. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Vida|Zonas")
+	bool IsCriticalZone(FName Bone) const { return GetZoneMultiplier(Bone) >= CriticalThreshold; }
+
+	/**
+	 * La zona que corresponde a un disparo: el hueso que pasa mas cerca de la
+	 * linea entre el canyon y el impacto. Se mide contra la LINEA y no contra
+	 * el punto de impacto porque el physics asset del import tiene dos
+	 * capsulas gigantes y el impacto cae sobre ellas, no sobre el cuerpo.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Vida|Zonas")
+	float GetZoneMultiplierForShot(const FVector& Desde, const FVector& Hasta) const;
+
+	/** Que hueso decide la zona de un disparo. Esta para poder comprobarlo. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Vida|Zonas")
+	FName GetZoneBoneForShot(const FVector& Desde, const FVector& Hasta) const;
+
 	/** 0..1, lista para enchufar a una ProgressBar sin dividir en el widget. */
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Vida")
 	float GetHealthPercent() const;
@@ -105,6 +132,28 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Vida", meta = (ClampMin = "1.0", UIMin = "1.0"))
 	float MaxHealth = 100.0f;
+
+	/**
+	 * Lo que multiplica el danyo segun por donde entre el disparo.
+	 *
+	 * Vive en la VICTIMA y no en el arma: una cabeza es una cabeza dispare
+	 * quien dispare, y asi el jugador y el enemigo comparten la misma tabla
+	 * sin que nadie la escriba dos veces. Un bicho acorazado por delante se
+	 * resuelve cambiandole el mapa, no tocando las armas.
+	 *
+	 * La clave es el nombre del hueso. No hace falta listar los 27: el hueso
+	 * que no este se hereda de su PADRE, asi que "hand_r" cubre tambien los
+	 * dedos, y lo que no tenga ningun antepasado en la tabla se queda en 1.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Vida|Zonas")
+	TMap<FName, float> ZoneMultipliers;
+
+	/**
+	 * A partir de que multiplicador el impacto cuenta como critico. Es solo
+	 * para el aviso de la UI: el danyo lo decide el multiplicador, no esto.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Vida|Zonas", meta = (ClampMin = "1.0"))
+	float CriticalThreshold = 1.5f;
 
 	/**
 	 * Al arrancar, deja al duenyo alcanzable por los trazos de las armas.

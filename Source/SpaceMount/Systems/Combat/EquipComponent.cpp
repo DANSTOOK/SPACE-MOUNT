@@ -361,9 +361,9 @@ bool UEquipComponent::UseSelectedItem()
 	return true;
 }
 
-void UEquipComponent::HandleTargetHit(AActor* Blanco, bool bMortal)
+void UEquipComponent::HandleTargetHit(AActor* Blanco, bool bMortal, float MultiplicadorZona)
 {
-	OnHitConfirmed.Broadcast(Blanco, bMortal);
+	OnHitConfirmed.Broadcast(Blanco, bMortal, MultiplicadorZona);
 }
 
 void UEquipComponent::HandleHeatChanged(int32 Disparos, int32 Tope, bool bSobrecalentada)

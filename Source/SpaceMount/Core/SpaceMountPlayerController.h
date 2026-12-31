@@ -59,6 +59,12 @@ protected:
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
 
+	// Instrumentadas para cazar quien deja al controlador sin peon: una muerte
+	// dejaba GetPawn() nulo sin pasar por OnUnPossess, que es justo lo que hace
+	// SetPawn(null) por su cuenta.
+	virtual void SetPawn(APawn* InPawn) override;
+	virtual void PawnPendingDestroy(APawn* InPawn) override;
+
 private:
 	UFUNCTION()
 	void AlMorir(AActor* Matador);
@@ -70,5 +76,13 @@ private:
 	TObjectPtr<UHealthComponent> Vida;
 
 	FTimerHandle RelojReaparicion;
+	FTimerHandle RelojReposesion;
+
+	/** Red de seguridad: vuelve a poseer si el controlador se quedo sin peon. */
+	void ReposeerSiHaceFalta();
+
+	/** El peon que llevaba al reaparecer, para poder volver a el. */
+	UPROPERTY()
+	TObjectPtr<APawn> UltimoPeon;
 	bool bMuerto = false;
 };

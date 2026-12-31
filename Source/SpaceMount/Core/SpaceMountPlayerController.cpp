@@ -13,6 +13,8 @@
 #include "EngineUtils.h"
 #include "TimerManager.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogSpaceMountMuerte, Log, All);
+
 
 ASpaceMountPlayerController::ASpaceMountPlayerController()
 {
@@ -40,7 +42,10 @@ void ASpaceMountPlayerController::OnPossess(APawn* InPawn)
 	Vida = InPawn->FindComponentByClass<UHealthComponent>();
 	if (Vida != nullptr && !Vida->OnDeath.IsAlreadyBound(this, &ASpaceMountPlayerController::AlMorir))
 	{
-		Vida->OnDeath.AddDynamic(this, &ASpaceMountPlayerController::AlMorir);
+		if (!Vida->OnDeath.IsAlreadyBound(this, &ASpaceMountPlayerController::AlMorir))
+		{
+			Vida->OnDeath.AddDynamic(this, &ASpaceMountPlayerController::AlMorir);
+		}
 	}
 }
 
@@ -55,8 +60,34 @@ void ASpaceMountPlayerController::OnUnPossess()
 	Super::OnUnPossess();
 }
 
+void ASpaceMountPlayerController::SetPawn(APawn* InPawn)
+{
+	// Aqui pasa TODO cambio de peon, tambien el SetPawn(null) que PawnPendingDestroy
+	// hace sin pasar por OnUnPossess. Por eso el log va aqui y no alli.
+	UE_LOG(LogSpaceMountMuerte, Log, TEXT("SetPawn(%s) [antes: %s] muerto=%d"),
+		*GetNameSafe(InPawn), *GetNameSafe(GetPawn()), bMuerto ? 1 : 0);
+
+	if (InPawn == nullptr && GetPawn() != nullptr)
+	{
+		// Quien llama es lo que no se sabia; la pila lo dice.
+		FDebug::DumpStackTraceToLog(TEXT("SetPawn(null) en el controlador del jugador"),
+			ELogVerbosity::Warning);
+	}
+
+	Super::SetPawn(InPawn);
+}
+
+void ASpaceMountPlayerController::PawnPendingDestroy(APawn* InPawn)
+{
+	UE_LOG(LogSpaceMountMuerte, Log, TEXT("PawnPendingDestroy(%s)"), *GetNameSafe(InPawn));
+	Super::PawnPendingDestroy(InPawn);
+}
+
 void ASpaceMountPlayerController::AlMorir(AActor* Matador)
 {
+	UE_LOG(LogSpaceMountMuerte, Log, TEXT("AlMorir: peon=%s matador=%s"),
+		*GetNameSafe(GetPawn()), *GetNameSafe(Matador));
+
 	if (bMuerto)
 	{
 		return;
@@ -161,7 +192,42 @@ void ASpaceMountPlayerController::Reaparecer()
 
 	EnableInput(this);
 	bMuerto = false;
+	UltimoPeon = Peon;
 	OnPlayerRespawned.Broadcast();
+
+	UE_LOG(LogSpaceMountMuerte, Log, TEXT("Reaparecer: peon=%s vida=%.0f"),
+		*GetNameSafe(GetPawn()), Vida != nullptr ? Vida->GetHealth() : -1.0f);
+
+	// Red de seguridad, y va en un temporizador a proposito: la medicion en PIE
+	// mostro al controlador sin peon DESPUES de que Reaparecer terminara —aqui
+	// mismo GetPawn() todavia es valido—, asi que comprobarlo ahora no cogeria
+	// nada. Un cuarto de segundo mas tarde si.
+	if (UWorld* const Mundo = GetWorld())
+	{
+		Mundo->GetTimerManager().SetTimer(RelojReposesion, this,
+			&ASpaceMountPlayerController::ReposeerSiHaceFalta, 0.25f, false);
+	}
+}
+
+void ASpaceMountPlayerController::ReposeerSiHaceFalta()
+{
+	if (UltimoPeon == nullptr || !IsValid(UltimoPeon))
+	{
+		return;
+	}
+
+	if (GetPawn() == UltimoPeon)
+	{
+		return;
+	}
+
+	// Volver a poseer y no solo SetPawn: Possess rehace el vinculo entero
+	// —controlador, peon y camara— en vez de dejar otra vez medio puesto el
+	// estado que es justo el fallo que se esta tapando.
+	UE_LOG(LogSpaceMountMuerte, Warning,
+		TEXT("El controlador se quedo sin peon tras reaparecer; volviendo a poseer %s"),
+		*GetNameSafe(UltimoPeon));
+	Possess(UltimoPeon);
 }
 
 FTransform ASpaceMountPlayerController::BuscarSalida() const

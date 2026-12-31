@@ -2050,6 +2050,76 @@ se lee **después** de aplicar el daño, así que `IsDead` ya recoge el disparo 
 mata. Cazado en una captura a media ráfaga, con el láser entrando en la cabeza
 del enemigo.
 
+
+### El medidor del arma se quedaba rojo al morir
+
+Reportado como «se bugueó el widget del arma al calentarse», y el calor es la
+mitad de la historia: el medidor se queda **congelado en el último valor** en
+cuanto deja de llegar quien lo actualiza.
+
+El medidor lo mueven dos cosas: `OnWeaponHeatChanged`, que avisa al disparar y
+al acabar el enfriado, y el `Tick` del HUD, que es quien lo ve **bajar** durante
+los cinco segundos de sobrecalentamiento. Si mueres en mitad de ese tramo —que
+es justo cuando mueres, porque acabas de vaciar el arma— no pasa ninguna de las
+dos: el arma se queda como estaba, el delegado ya no suena y el `Tick` no
+encuentra peón. La silueta se queda **roja en la esquina** bajo el «HAS MUERTO»,
+y ahí sigue.
+
+`AlMorirJugador` apaga ahora el medidor: `PonerCalor 0` y la silueta a
+`Collapsed`. Es el mismo criterio que ya tenía `AlDesenfundar` — **el medidor
+solo existe mientras hay un arma en la mano**— aplicado al caso que faltaba.
+
+**Y detrás parecía haber algo peor, pero no lo había.** Midiendo en PIE apareció
+el jugador muerto y con el `PlayerController` **sin peón**: `GetPlayerPawn`
+devolvía `None` aunque el personaje seguía en el mapa apuntando a ese mismo
+controlador. Como `Reaparecer()` empieza con `GetPawn()` y se va sin hacer nada
+si es nulo, eso habría significado no volver nunca. Se instrumentó el
+controlador para cazarlo y resultó ser otra cosa. Ver abajo.
+
+#### La reaparición funciona: lo que la rompía eran mis recompilaciones
+
+`ASpaceMountPlayerController` lleva ahora `SetPawn` y `PawnPendingDestroy`
+sobrescritos con un log, más un volcado de pila cuando el peón se pone a nulo.
+El log es el que decide, porque `SetPawn(null)` es justo lo que hace
+`PawnPendingDestroy` **sin pasar por `OnUnPossess`**, y por eso mirar solo
+`OnUnPossess` no habría visto nada.
+
+Medido en una partida de dos minutos y medio, muriendo a manos de los enemigos
+y una vez por `ApplyDamage`:
+
+| Qué | Veces |
+|---|---|
+| `AlMorir` | **7** |
+| `Reaparecer`, siempre con vida 100 | **7** |
+| `SetPawn` | 3, y las tres al poseer **al arrancar** |
+| `SetPawn(null)` o `PawnPendingDestroy` | **0** |
+
+Y al terminar: `GetPlayerPawn` y `GetControlledPawn` devuelven los dos el
+personaje, `MOVE_WALKING`, mochila de 40 casillas. **El controlador no pierde el
+peón nunca.**
+
+Entonces, ¿de dónde salía el estado roto? De **recompilar Blueprints con la
+partida corriendo**. En la tanda anterior se compilaron `BP_Astronaut`,
+`ABP_Astronaut`, los dos de arma, el del enemigo y el HUD en mitad de PIE:
+Unreal **reinstancia** los actores al recompilar y la posesión se queda atrás.
+Es la misma regla que ya estaba escrita para los widgets —salir de PIE antes de
+tocar assets por MCP— y la medición la amplía: **un diagnóstico tomado después
+de recompilar en caliente no describe el juego, describe la recompilación.**
+
+La red de seguridad se deja puesta igualmente, porque no cuesta nada: tras
+reaparecer, un temporizador de 0,25 s comprueba `GetPawn()` y vuelve a poseer si
+falta. Va en temporizador y no al final de `Reaparecer` porque ahí el peón
+todavía es válido; si algún día se pierde, se pierde después. Nunca ha llegado a
+dispararse.
+
+**Ojo con una pista falsa del mismo rato.** El log tenía *«La función o el
+evento "AlAcertar" no coinciden con la firma necesaria»*, que parecía el culpable
+del widget roto. No lo era: `OnHitConfirmed` pasó a tres parámetros al añadirse
+el multiplicador por zona, y `AlAcertar` **ya estaba actualizado en disco**; el
+error salía de la copia vieja que el editor tenía en memoria al recompilar. Un
+error de compilación en el log no dice que el asset esté mal, dice que lo estaba
+cuando se compiló.
+
 ### Lo que esta tanda deja abierto
 
 - ~~El jugador llega a 0 de vida y sigue jugando.~~ **Resuelto**: muere,
@@ -2222,6 +2292,39 @@ Dos pases de PIE en `L_TestSandbox` con los 23 ítems del catálogo dentro:
   un icono más pequeño o un número en su propia esquina quedaría más limpio.
 - **El arrastre con ratón no se ha vuelto a probar** con la celda nueva. La
   geometría cambió, así que la prueba anterior no cuenta.
+
+### El fantasma del arrastre salía en blanco
+
+Quitar el nombre de la celda rompió algo que no se ve en el inventario sino
+**bajo el ratón**. `NuevaOperacionArrastre` clona la casilla para hacer de
+fantasma y la rellenaba pasando **`null` en el pin del ítem**: eso bastaba
+cuando la celda pintaba el nombre, pero ahora sin ítem no hay icono, y lo único
+que quedaba era la cantidad sobre un borde. Se arrastraba a ciegas.
+
+La celda **no guardaba el ítem**: `Rellenar` lo recibía, lo usaba para cargar el
+icono y lo tiraba. Ahora hay una variable `MiItem` que `Rellenar` escribe y el
+clon recibe, así que el fantasma es de verdad una copia de lo que se mueve.
+
+Tres cosas del camino que conviene saber:
+
+- **`EdGraphPinType` no deja escribir `pin_category` ni `pin_sub_category_object`
+  desde Python.** La salida es coger el tipo de una variable que ya exista
+  (`get_member_variable_type`), **exportarlo a texto**, cambiar ahí la clase y
+  reimportarlo con `import_text`.
+- **`change_member_variable_type` devolvió `false` y aun así cambió el tipo.**
+  Releído, `MiItem` es `ItemDataAsset`. Es la regla de siempre del proyecto: el
+  booleano no es la comprobación, releer sí.
+- **Tras un `Edit` fallido o una sesión reanudada hay que volver a leer el
+  grafo**, aunque la revisión no haya cambiado: el toolset pide sesión de
+  lectura viva y si no responde `[no-read-session]`.
+
+**El arrastre con ratón de verdad no se pudo probar en esta tanda.** No es que
+fallara: la sesión de Windows estaba bloqueada (ninguna ventana en primer
+plano), así que el ratón sintético lo frena UIPI y en segundo plano no existe la
+acción de arrastrar. Lo que sí quedó comprobado sin ratón: el `UserWidget` de la
+casilla sigue siendo `Visible` —la trampa clásica que mata los eventos de
+ratón—, `OnDragDetected` devuelve operación sólo con la casilla ocupada, y el
+fantasma ya nace con su ítem.
 
 ## Muerte y reaparición
 
@@ -2452,3 +2555,235 @@ Dos detalles del DSL que costaron una ronda cada uno:
   pegado a ti. Si hace falta, el cono puede escalar con la distancia.
 - **El cofre y la mochila siguen sin `HorizontalBox`.** Se centran por cálculo;
   reparentarlos sigue descartado por el riesgo a las referencias del grafo.
+
+## Pulido del bloque 2: cámara, zonas de daño y guardia a dos manos
+
+### El zoom ya no salta: `UAimCameraComponent`
+
+Apuntar cambiaba diez propiedades de golpe desde el Blueprint —brazo de cámara,
+FOV, `SocketOffset`, los tres interruptores de rotación— y el salto se veía.
+Ahora eso vive en un componente C++, `CamaraApuntado`, en
+`BP_ThirdPersonCharacter` y en `BP_Astronaut`.
+
+**El Tick está apagado y solo se enciende durante la mezcla.** `SetAiming`
+arranca el tick, `FInterpTo` lleva el brazo y el FOV a su destino y, en cuanto
+quedan a menos de 0,5 / 0,5 / 0,1 del objetivo, se clava el valor exacto y el
+componente **se apaga solo**. Sin ese corte el tick no pararía nunca, porque
+`FInterpTo` es asintótico y nunca llega del todo. La regla del proyecto prohíbe
+Tick para inventario, daño y crafteo; esto es presentación y dura 0,35 s.
+
+Los valores de reposo (400 / 90 / cero) **se leen del Blueprint en
+`BeginPlay`**, no están escritos en C++: si mañana la cámara de cadera cambia,
+el componente la sigue.
+
+| Medido en PIE | Valores |
+|---|---|
+| Brazo de cámara | 400 → 306,8 → 270,2 → 249,1 → 234,0 → 228,1 → 223,9 → 222,3 → **220,0** |
+| FOV | 90 → 77,1 → 72,0 → 69,0 → 66,9 → 66,1 → 65,5 → 65,3 → **65,0** |
+| El tick después | **apagado** |
+
+### El cuerpo se queda de espaldas: lo manda el arma, no el botón
+
+El personaje se daba la vuelta hacia la cámara al andar hacia atrás disparando.
+El bloqueo de yaw existía, pero estaba atado al **botón derecho**: en cuanto lo
+soltabas, `bOrientRotationToMovement` volvía a `true` y el cuerpo se giraba
+hacia donde andaba.
+
+Y soltar el botón **no enfunda**: `TryHolster()` no lo llama nadie en todo el
+código —comprobado—, el arma se queda en la mano hasta que cambias de ranura.
+Así que el bloqueo tiene que seguir al **arma desenfundada**, que es lo que
+dura. `SetWeaponReady(bDesenfundada)` se llama desde `AlCambiarArma`, o sea
+desde `OnEquippedChanged`.
+
+**Y el giro se persigue, no se copia.** `bUseControllerRotationYaw` clava el
+cuerpo al control en un solo fotograma, que es un tirón. Se usa
+`bUseControllerDesiredRotation` con `RotationRate` a **720°/s**, así que el
+giro se ve.
+
+Por eso `SetAiming` (la cámara) y `SetWeaponReady` (la rotación del cuerpo) son
+dos funciones y no una: duran cosas distintas.
+
+| Medido en PIE | Sin arma | Con el arma fuera |
+|---|---|---|
+| `bOrientRotationToMovement` | cierto | **falso** |
+| `bUseControllerDesiredRotation` | falso | **cierto** |
+| `RotationRate.Yaw` | 500 | **720** |
+
+### Los enemigos disparan mientras andan
+
+`AEnemyAIController::Enganchar` llamaba a `StopMovement()` nada más verte, a
+propósito y comentado: «un enemigo que te dispara mientras sigue su paseo no se
+lee como que te ha visto». El efecto era que **nunca** disparaba en movimiento.
+
+Ahora el paseo al azar se cambia por avanzar hacia ti:
+`ReposicionarEnCombate()` lleva al enemigo hasta `CombatDistance` (700 cm) y
+allí se planta. Se llama desde `Enganchar` y desde `Disparar`, o sea desde el
+temporizador que ya existía: ni un Tick ni un segundo reloj.
+
+Como avanza **hacia** el blanco y encara al blanco, mirar y andar coinciden, así
+que el ciclo de caminar de frente sigue valiendo. No hay animaciones de andar
+de lado. `bAdvancesInCombat` en `BP_EnemyAI_Dummy` lo apaga si se quiere el
+comportamiento viejo.
+
+### El láser se ve: rayo, fogonazo e impacto
+
+Hasta aquí el disparo era una línea de depuración. `AWeaponBase` monta ahora un
+cilindro del motor (`/Engine/BasicShapes/Cylinder`) como rayo, más dos luces
+puntuales: una en el cañón y otra en el punto de impacto.
+
+- El cilindro va con **posición, rotación y escala absolutas**: si heredara la
+  transformada de la mano, el rayo se movería con el arma en vez de quedarse
+  tendido entre el cañón y el blanco.
+- Se orienta con `FQuat::FindBetweenNormals(Up, Direccion)` y se escala
+  `(r/50, r/50, largo/100)`, porque el cilindro del motor mide 100 cm de alto y
+  50 de radio, con el origen en el centro.
+- La luz de impacto **solo se enciende si hubo impacto**; la del cañón siempre.
+- Se apaga con un temporizador de `BeamLifetime` (0,06 s).
+
+El color va en el arma, así que cada una tiene el suyo: el blaster del jugador
+**naranja** (1,0 / 0,28 / 0,06) y el enemigo **cian** (0,15 / 0,95 / 0,85).
+
+| Comprobado en PIE | Resultado |
+|---|---|
+| El rayo antes de disparar | oculto |
+| Al disparar | **visible**, escala (0,03, 0,03, 80,0) — 8 m de largo, 1,6 cm de radio |
+| Medio segundo después | oculto otra vez |
+
+### Daño por zona: la cabeza quita 62,5 y el antebrazo 15
+
+`UHealthComponent` tiene `ZoneMultipliers`, un `TMap<FName, float>` con
+veinte huesos, y `CriticalThreshold` (1,5) para decidir qué cuenta como
+crítico.
+
+| Zona | Multiplicador | Con 25 de base |
+|---|---|---|
+| Cabeza | **2,5** | 62,5 |
+| Cuello | 1,8 | 45,0 |
+| Torso y pelvis | 1,0 | 25,0 |
+| Muslo y pantorrilla | 0,75 | 18,8 |
+| Brazo y antebrazo | 0,6 | 15,0 |
+| Mano y pie | 0,5 | 12,5 |
+
+Un hueso que no esté en la tabla **sube por el esqueleto** hasta encontrar uno
+que sí (`FReferenceSkeleton::GetParentIndex`, con tope de 64 vueltas por si
+hubiera ciclo), así que un dedo cobra lo del brazo sin tener que listarlo.
+
+El daño se multiplica **antes** de aplicarlo, así que sigue habiendo un solo
+camino: `ApplyPointDamage` con el valor final. Nadie toca la vida a mano.
+
+#### Tres callejones sin salida antes de dar con la buena
+
+Esto costó cuatro intentos, y los tres primeros fallaron **sin dar error**:
+
+**1. Fiarse de `Hit.BoneName` no vale: la cápsula se come el rayo.** El perfil
+de colisión ponía a bloquear el canal de visibilidad en la raíz **y** en la
+malla, y la cápsula envuelve el cuerpo entero, así que el trazo chocaba siempre
+con ella y volvía con el hueso vacío. Medido: ocho puntos del cuerpo, ocho
+`None`, y el multiplicador en x1 pasara lo que pasara.
+
+Se arregla apartando la cápsula del canal (`ECR_Ignore`) y dejando que la malla
+sea la que bloquea. Lo que importaba —que al jugador se le pueda disparar, que
+es lo que el perfil `Pawn` impedía— lo cumple igual la malla.
+
+**2. Con la malla ya recibiendo el disparo, el hueso sigue siendo mentira.** El
+`SK_Astronaut_PhysicsAsset` que generó el import **tiene dos cápsulas enormes**,
+no un cuerpo por hueso: devolvía `spine_03` para la cabeza, el pecho, el brazo y
+la mano, y `pelvis` para todo lo de abajo.
+
+Ojo con la clave al comprobarlo desde Python: `Hit.BoneName` de C++ sale en el
+diccionario como **`hit_bone_name`**; `bone_name` es `MyBoneName`, el del
+componente que traza, y en un trazo suelto está vacío.
+
+**3. El punto de impacto tampoco sirve, y la colisión por polígono es peor.**
+Como el impacto cae sobre esas cápsulas gordas y no sobre el cuerpo, buscar el
+hueso más cercano al impacto daba `clavicle_l` apuntando a la cabeza. Puse
+`bEnablePerPolyCollision` en las tres mallas y el resultado fue que **dejó de
+acertar del todo**: ni un trazo daba. Revertido.
+
+**Lo que sí funciona: la línea del disparo.** `GetZoneMultiplierForShot(Desde,
+Hasta)` mide la distancia de cada uno de los 27 huesos al **segmento** entre el
+cañón y el final de la puntería, y gana el más cercano. No depende de la
+geometría de colisión, que aquí es mala, y cuando el physics asset tenga un
+cuerpo por hueso seguirá valiendo igual.
+
+**La línea llega al final de la puntería, no al punto de impacto.** Lo probé
+recortándola en el impacto y un tiro a la cabeza elegía el hombro: el impacto
+está sobre la cápsula, bastante por delante del cuerpo, así que el segmento se
+acababa antes de llegar al hueso al que apuntabas.
+
+Medido con disparos de verdad, con el enemigo quieto:
+
+| Apuntado a | Desvío | Quitó | Multiplicador |
+|---|---|---|---|
+| `head` | 0,8 cm | **62,5** | 2,5 |
+| `neck_01` | 0,8 cm | 62,5 | 2,5 |
+| `spine_02` | 0,1 cm | **25,0** | 1,0 |
+| `pelvis` | 0,0 cm | 25,0 | 1,0 |
+| `thigh_l` | 0,0 cm | **18,8** | 0,75 |
+| `calf_l` | 0,4 cm | 18,8 | 0,75 |
+| `lowerarm_r` | 0,2 cm | **15,0** | 0,6 |
+
+**Hay que dejar al enemigo quieto para medir esto.** Con la IA viva se mueve y
+gira entre que lo colocas y disparas, y las tres primeras medidas dieron 62,5
+las tres por eso, no porque la zona estuviera mal. Se le quita el Tick al
+controlador y se le desactiva el movimiento.
+
+#### El hitmarker dice la zona
+
+`AWeaponBase::OnTargetHit` y `UEquipComponent::OnHitConfirmed` llevan ahora un
+tercer parámetro, el multiplicador, y `AlAcertar` pinta las cuatro marcas en
+**ámbar** cuando pasa de 1,5, rojo al matar y blanco en un impacto normal.
+
+### La guardia es a dos manos
+
+La izquierda ya no cuelga mientras la derecha sostiene el arma. Se resolvió en
+Blender con el mismo descenso por coordenadas que el desenfunde, pero con el
+objetivo expresado **en el espacio local de `hand_r`** y recalculado en cada
+fotograma, así que las dos manos no pueden separarse pase lo que pase.
+
+| Medida | Resultado |
+|---|---|
+| Error de la muñeca izquierda en `A_Aim` | máx. **0,33 mm**, medio 0,27 mm |
+| Separación entre muñecas (f. 1, 7, 13, 19, 24) | 14,13 / 14,12 / 14,11 / 14,12 / **14,12 cm** |
+| Extensión del brazo izquierdo | 79,3 % |
+
+**La palma mira al arma, no los dedos.** El primer intento apuntó el eje Y del
+hueso —los dedos— hacia el arma y la mano salía plana, con la palma al cielo.
+El agarre de apoyo es al revés: la palma contra el arma y los dedos a lo largo
+del cañón.
+
+`A_Draw` y `A_Holster` llevan la izquierda con una rampa, así que entra y sale
+sola; por eso su error de resolución es mayor (36 mm en los fotogramas duros) y
+es correcto: esos fotogramas se mezclan a propósito hacia la pose de reposo.
+
+El `LayeredBoneBlend` del `ABP_Astronaut` tiene ahora **dos filtros de rama**,
+`clavicle_r` y `clavicle_l`.
+
+### El *ensure* que tumbaba el editor, resuelto
+
+Este proyecto arrastraba sin explicación un *ensure*
+`InvocationList[CurFunctionIndex] != InDelegate` que cerraba el editor. Saltó en
+mitad de una prueba de PIE y el volcado lo dijo entero: `AEnemyBase::BeginPlay`
+atando `OnDeath` **a un delegado que ya estaba atado**.
+
+Un `BeginPlay` puede correr dos veces sobre el mismo actor, y `AddDynamic` sobre
+un delegado dinámico ya atado no es un aviso: para el editor en seco. Los cuatro
+`AddDynamic` de `BeginPlay` del módulo van ahora con `IsAlreadyBound` delante:
+`AEnemyBase`, `AEnemyAIController`, `ASpaceMountPlayerController` y
+`UHealthComponent`.
+
+### Lo que este pulido deja abierto
+
+- **El cuello cuenta como crítico.** Su hueso está a 10 cm del de la cabeza y la
+  línea del disparo no los distingue: un tiro al cuello quita 62,5 y no 45. Se
+  arregla solo el día que el physics asset tenga un cuerpo por hueso.
+- **`SK_Astronaut_PhysicsAsset` sigue siendo dos cápsulas.** Mientras siga así,
+  el nombre de hueso que devuelve el trazo no sirve para nada y la zona la tiene
+  que decidir la geometría. Rehacerlo con un cuerpo por hueso mejoraría además
+  el ragdoll.
+- **Nada de esto se ha jugado con teclado y ratón de verdad.** El `LocalPlayer`
+  no se alcanza desde Python, así que no se puede inyectar input de Enhanced
+  Input: el zoom, el bloqueo del cuerpo y el disparo se ejercen por el camino de
+  C++ y de las funciones del Blueprint.
+- **El rayo es un cilindro con material por defecto**, no un haz con Niagara, y
+  no hay sonido: no hay assets de audio en el proyecto.
