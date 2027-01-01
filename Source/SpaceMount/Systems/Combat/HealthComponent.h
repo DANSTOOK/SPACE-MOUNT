@@ -117,6 +117,24 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Space Mount|Vida")
 	void ResetHealth();
 
+	/**
+	 * Ignora todo el danyo durante unos segundos.
+	 *
+	 * Existe por la reaparicion: el jugador vuelve al PlayerStart y los
+	 * enemigos que lo mataron siguen a siete metros y apuntando, asi que sin
+	 * esto la vuelta es morir otra vez. Medido en PIE, tres enemigos bajan al
+	 * jugador de 100 a 0 en 21 segundos estando quieto.
+	 *
+	 * Va aqui y no en el controlador porque este es el unico sitio por el que
+	 * pasa el danyo: una inmunidad escrita fuera se la saltaria cualquier
+	 * fuente nueva. No usa Tick: es una marca de tiempo que se compara.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Vida")
+	void SetInvulnerableFor(float Seconds);
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Vida")
+	bool IsInvulnerable() const;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -196,4 +214,8 @@ private:
 
 	UPROPERTY(VisibleInstanceOnly, Category = "Space Mount|Vida")
 	bool bIsDead = false;
+
+	/** Instante de mundo hasta el que no se recibe danyo. Negativo = nunca. */
+	UPROPERTY(VisibleInstanceOnly, Category = "Space Mount|Vida")
+	float InvulnerableUntil = -1.0f;
 };

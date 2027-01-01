@@ -43,6 +43,17 @@ public:
 	float RespawnDelay = 3.0f;
 
 	/**
+	 * Segundos de inmunidad al volver.
+	 *
+	 * Los enemigos que te mataron siguen donde estaban, a siete metros y
+	 * apuntando al PlayerStart, asi que sin esto reaparecer es morir otra vez
+	 * antes de dar un paso. Medido en PIE: tres enemigos bajan al jugador de
+	 * 100 a 0 en 21 segundos quieto, y vuelven a engancharlo nada mas volver.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Muerte", meta = (ClampMin = "0.0", Units = "Seconds"))
+	float RespawnGrace = 3.0f;
+
+	/**
 	 * Si al reaparecer se vacia la mochila.
 	 *
 	 * Falso de serie: en greybox perder el inventario al morir obliga a

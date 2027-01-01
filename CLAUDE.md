@@ -3509,3 +3509,73 @@ pase repasa los cuatro bloques enteros, no solo lo que cambió. Todo en PIE en
 hubo ratón ni teclado de verdad: ningún botón se pulsó y las teclas se
 ejercieron llamando a las funciones del Blueprint. Tampoco se miró el HUD a
 tamaño real en esta tanda, aunque sí en la captura de antes del pase.
+
+## «No me deja mover al personaje ni nada»
+
+El informe era que no respondía nada. El camino de control estaba **entero**, y
+conviene dejar escrito que se comprobó eslabón a eslabón, porque es justo lo que
+uno supone roto:
+
+| Eslabón | Estado |
+|---|---|
+| Peón poseído por `BP_ThirdPersonPlayerController` | sí |
+| Tick del controlador y del peón | los dos encendidos |
+| `IMC_Default` añadido en `BeginPlay`, prioridad 0 | sí |
+| Teclas en `DefaultKeyMappings` | **31**, con `IA_Move` en sus 9 bindings |
+| Andar, esquivar y saltar con `AddMovementInput` | se mueve y aterriza |
+| Botón JUGAR del menú | `OpenLevel("L_TestSandbox")`, correcto |
+
+Eran **dos cosas distintas**, ninguna del input.
+
+**La primera es de quien escribe esto: el editor se quedó en `L_MainMenu`.** La
+tanda anterior terminó con ese mapa cargado, así que al darle a Play salía el
+menú, donde no hay personaje que mover y todo se hace con el ratón.
+`EditorStartupMap` vuelve a `L_TestSandbox`; `GameDefaultMap` se queda en el
+menú, que es lo correcto para el juego empaquetado.
+
+**La segunda es real y se mide.** Con el personaje quieto en el sandbox:
+
+```
+100 ×25   ...nadie te ha visto todavía
+95 69 59 53 45 40 34 24 20 12 0M   ...te encuentran y te matan en 20 s
+```
+
+Mueres, reapareces en el `PlayerStart` — y los tres enemigos **siguen ahí, a
+siete metros y apuntando**, porque `ReposicionarEnCombate` los llevó hasta ti y
+la reaparición no los mueve. Volvías a morir antes de dar un paso.
+
+### La gracia al reaparecer
+
+`UHealthComponent::SetInvulnerableFor(Segundos)` e `IsInvulnerable()`. Es una
+marca de tiempo que se compara, **sin Tick**, y la comprobación vive en
+`HandleAnyDamage`: el único sitio por el que pasa el daño. Una inmunidad escrita
+en el controlador se la saltaría cualquier fuente de daño nueva.
+
+Va **después** de la guarda del cadáver y **antes** de tocar la vida, así que un
+disparo durante la gracia no cuenta para nada: ni baja la barra, ni suena
+`BP_OnDamaged`, ni cuenta como acierto.
+
+`SetInvulnerableFor` toma el **máximo** con lo que ya hubiera, para que dos
+gracias solapadas no acorten la primera: morir dos veces seguidas no puede
+dejarte con menos protección que una.
+
+`RespawnGrace` (3 s, `EditDefaultsOnly`) se aplica en `Reaparecer()`.
+
+| Comprobado en PIE | Resultado |
+|---|---|
+| Al reaparecer | vida 100, **inmune**, `MOVE_WALKING` |
+| 40 de daño dentro de la gracia | vida **100**: no entra |
+| 40 de daño pasada la gracia | vida **60** |
+| El bucle completo con los enemigos vivos | `0M 0M 0M` → **`100i 100i 100i`** → 100 100 100 → 92 |
+
+La gracia arregla el morir-al-volver; no hace fáciles a tres enemigos. Pasado
+ese margen siguen bajándote de 100 a 0 en unos 20 segundos.
+
+### Dos trampas de medida de esta tanda
+
+- **`StartPIE` justo después de `load_level` no arranca nada** y no da error:
+  devuelve nulo y `is_in_play_in_editor()` sigue en falso. Hay que dejar asentar
+  el nivel, o usar `LevelEditorSubsystem.editor_request_begin_play()`.
+- **Medir al jugador sin mirar si está muerto no dice nada.** La primera lectura
+  dio `AddMovementInput` → 0 cm y parecía que el movimiento estaba roto: estaba
+  muerto, con `MOVE_NONE`. Antes de culpar al input, comprobar `IsDead`.

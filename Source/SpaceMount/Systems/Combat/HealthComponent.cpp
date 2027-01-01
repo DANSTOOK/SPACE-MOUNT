@@ -199,6 +199,14 @@ void UHealthComponent::HandleAnyDamage(AActor* DamagedActor, float Damage,
 		return;
 	}
 
+	// La inmunidad va DESPUES de la guarda del cadaver y ANTES de tocar la
+	// vida, asi que un disparo durante la gracia no cuenta para nada: ni baja
+	// la barra, ni suena BP_OnDamaged, ni cuenta como acierto.
+	if (IsInvulnerable())
+	{
+		return;
+	}
+
 	SetHealth(CurrentHealth - Damage, -Damage, DamageType, DamageCauser);
 	BP_OnDamaged(Damage, DamageType, DamageCauser);
 
@@ -267,6 +275,31 @@ void UHealthComponent::SetHealth(float NewHealth, float Delta, const UDamageType
 	{
 		OnHealthChanged.Broadcast(CurrentHealth, MaxHealth, Delta, DamageType);
 	}
+}
+
+void UHealthComponent::SetInvulnerableFor(float Seconds)
+{
+	const UWorld* const Mundo = GetWorld();
+	if (Mundo == nullptr)
+	{
+		return;
+	}
+
+	if (Seconds <= 0.0f)
+	{
+		InvulnerableUntil = -1.0f;
+		return;
+	}
+
+	// Se toma el maximo para que dos gracias solapadas no acorten la primera:
+	// morir dos veces seguidas no puede dejarte con menos proteccion.
+	InvulnerableUntil = FMath::Max(InvulnerableUntil, Mundo->GetTimeSeconds() + Seconds);
+}
+
+bool UHealthComponent::IsInvulnerable() const
+{
+	const UWorld* const Mundo = GetWorld();
+	return Mundo != nullptr && InvulnerableUntil > 0.0f && Mundo->GetTimeSeconds() < InvulnerableUntil;
 }
 
 void UHealthComponent::HandleDeath(AActor* Killer)

@@ -188,6 +188,11 @@ void ASpaceMountPlayerController::Reaparecer()
 	{
 		// ResetHealth emite OnHealthChanged, asi que la barra se repinta sola.
 		Vida->ResetHealth();
+
+		// La gracia va DESPUES de ResetHealth: al reves, el reset de la vida
+		// no la tocaria pero el orden se leeria como si la inmunidad fuera
+		// parte de resucitar, y no lo es.
+		Vida->SetInvulnerableFor(RespawnGrace);
 	}
 
 	EnableInput(this);
