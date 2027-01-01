@@ -3644,11 +3644,43 @@ Que lo medido y la teoría coincidan **al decimal** es la prueba de que la
 gravedad es la del asset y de que nadie la está multiplicando por otro lado:
 era justo el riesgo de tocar `GravityScale` a la vez, que la regla prohíbe.
 
+### Los otros tres cuerpos, creados vacíos
+
+Marte, Fobos y la Tierra ya existen en `Core/` junto a `DA_Luna`, pero **solo con
+lo que es un hecho**: el identificador, el nombre y la gravedad publicada. El
+salto y el control aéreo se quedan sin tocar a propósito — son tacto, y el tacto
+se ajusta jugando, no se deriva de la gravedad.
+
+| Asset | `BodyID` | m/s² | Gravedad de mundo | Fracción de g |
+|---|---|---|---|---|
+| `DA_Luna` | `Moon` | 1,62 | −162 | 0,165 |
+| `DA_Marte` | `Mars` | 3,72 | **−372** | 0,379 |
+| `DA_Fobos` | `Phobos` | 0,0057 | **−0,57** | 0,00058 |
+| `DA_Tierra` | `Earth` | 9,81 | **−981** | 1,000 |
+
+**«Vacío» no es cero: es el valor por defecto de la clase**, y conviene saberlo
+antes de enchufar uno. Los tres nacieron con **salto 700 y control aéreo 0,35**,
+que es lo que declara `UCelestialBodyDataAsset` en C++. Es mejor que cero —con
+salto 0 el personaje no saltaría y nada daría error, porque el GameMode escribe
+lo que le den—, pero no es jugable en ninguno de los tres:
+
+| Cuerpo | Altura del salto con los 700 de serie |
+|---|---|
+| Marte | 6,6 m |
+| Tierra | 2,5 m |
+| **Fobos** | **4,3 km** |
+
+En Fobos esos 700 cm/s son ya dos tercios de la velocidad de escape (~1.100
+cm/s): con el asset tal cual, saltar es irse. Por eso los tres quedan **sin que
+nadie los referencie** — comprobado en el registro: `DA_Luna` es el único con
+referencias, y solo desde `BP_ThirdPersonGameMode`. Son esqueletos inertes hasta
+que su capítulo tenga mapa y alguien ajuste el tacto jugando.
+
 ### Lo que esto deja abierto
 
-- **Solo existe `DA_Luna`.** Marte (3,72), Fobos (0,0057) y la Tierra (9,81) son
-  un asset cada uno con los mismos cinco campos, pero su salto y su control
-  aéreo hay que ajustarlos jugando, no derivarlos.
+- **El salto y el control aéreo de los tres nuevos están sin ajustar.** Llevan el
+  defecto de la clase, no un número pensado para ese cuerpo. Enchufar uno sin
+  tocarlos da los saltos de la tabla de arriba.
 - **`BP_Astronaut` sigue con salto 420 y control aéreo 0,05** en su CDO, que no
   coincide con el jugable. Ya no importa para la gravedad —el GameMode le
   aplicaría el perfil al poseerlo—, pero si alguien lo usa fuera del GameMode
