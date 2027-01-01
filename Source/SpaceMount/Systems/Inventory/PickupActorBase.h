@@ -46,6 +46,16 @@ protected:
 	virtual void BeginPlay() override;
 
 	/**
+	 * Tambien en el EDITOR, no solo al arrancar la partida.
+	 *
+	 * ApplyItemVisuals corria en BeginPlay, que en el editor no corre nunca,
+	 * asi que los montones colocados en el mapa se veian como el cubo por
+	 * defecto y solo se convertian en su prop al dar a Play. Era justo lo que
+	 * hacia pensar que los objetos seguian siendo cubos.
+	 */
+	virtual void OnConstruction(const FTransform& Transformada) override;
+
+	/**
 	 * Pone en la malla lo que diga el item: su malla y su material.
 	 * Se llama al nacer y al inicializar, porque un pickup generado al tirar
 	 * algo recibe su item despues del BeginPlay.

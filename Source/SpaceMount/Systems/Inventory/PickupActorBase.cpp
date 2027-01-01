@@ -33,6 +33,12 @@ APickupActorBase::APickupActorBase()
 	InteractionSphere->SetGenerateOverlapEvents(true);
 }
 
+void APickupActorBase::OnConstruction(const FTransform& Transformada)
+{
+	Super::OnConstruction(Transformada);
+	ApplyItemVisuals();
+}
+
 void APickupActorBase::BeginPlay()
 {
 	Super::BeginPlay();

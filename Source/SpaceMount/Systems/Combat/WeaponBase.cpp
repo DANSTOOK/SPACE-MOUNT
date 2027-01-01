@@ -4,6 +4,11 @@
 
 #include "Systems/Combat/DamageTypes.h"
 #include "Systems/Combat/HealthComponent.h"
+#include "Systems/Combat/DamageNumberActor.h"
+#include "Systems/Combat/AimCameraComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Engine/Texture2D.h"
+#include "GameFramework/PlayerController.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/StaticMesh.h"
@@ -37,23 +42,35 @@ AWeaponBase::AWeaponBase()
 	// esta siempre ahi y asi el arma no arrastra contenido que haya que crear
 	// antes de poder disparar. Mide 100 cm de alto y 50 de radio, asi que la
 	// escala de abajo lo lleva al grosor y al largo que toquen.
-	BeamMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Rayo"));
-	BeamMesh->SetupAttachment(MeshComponent);
-	BeamMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	BeamMesh->SetGenerateOverlapEvents(false);
-	BeamMesh->SetCastShadow(false);
-	BeamMesh->SetHiddenInGame(true);
-	// Que no se mueva con la mano: se coloca en coordenadas de mundo entre el
-	// canyon y el impacto, y heredar la rotacion del arma lo torceria.
-	BeamMesh->SetUsingAbsoluteLocation(true);
-	BeamMesh->SetUsingAbsoluteRotation(true);
-	BeamMesh->SetUsingAbsoluteScale(true);
-
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cilindro(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-	if (Cilindro.Succeeded())
+
+	// Seis rayos fijos: uno por perdigon como mucho. El primero conserva el
+	// nombre "Rayo" que ya tenian los Blueprints de arma.
+	BeamMeshes.Reserve(MaxPerdigones);
+	for (int32 i = 0; i < MaxPerdigones; ++i)
 	{
-		BeamMesh->SetStaticMesh(Cilindro.Object);
+		const FName Nombre = (i == 0) ? FName(TEXT("Rayo")) : FName(*FString::Printf(TEXT("Rayo_%d"), i));
+		UStaticMeshComponent* const Rayo = CreateDefaultSubobject<UStaticMeshComponent>(Nombre);
+		Rayo->SetupAttachment(MeshComponent);
+		Rayo->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Rayo->SetGenerateOverlapEvents(false);
+		Rayo->SetCastShadow(false);
+		Rayo->SetHiddenInGame(true);
+		// Que no se mueva con la mano: se coloca en coordenadas de mundo entre el
+		// canyon y el impacto, y heredar la rotacion del arma lo torceria.
+		Rayo->SetUsingAbsoluteLocation(true);
+		Rayo->SetUsingAbsoluteRotation(true);
+		Rayo->SetUsingAbsoluteScale(true);
+
+		if (Cilindro.Succeeded())
+		{
+			Rayo->SetStaticMesh(Cilindro.Object);
+		}
+
+		BeamMeshes.Add(Rayo);
 	}
+
+	BeamMesh = BeamMeshes[0];
 
 	MuzzleFlash = CreateDefaultSubobject<UPointLightComponent>(TEXT("Fogonazo"));
 	MuzzleFlash->SetupAttachment(MeshComponent);
@@ -71,18 +88,49 @@ AWeaponBase::AWeaponBase()
 	ImpactFlash->SetUsingAbsoluteLocation(true);
 }
 
-void AWeaponBase::MostrarRayo(const FVector& Desde, const FVector& Hasta, bool bImpacto)
+void AWeaponBase::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// Una instancia dinamica y no el material tal cual: asi las cuatro armas
+	// comparten un material y cada una pinta su rayo de su color sin crear una
+	// instancia por arma a mano. Si el material no esta puesto, el cilindro se
+	// queda con el gris del motor, que es feo pero no rompe nada.
+	if (!BeamMaterial.IsNull())
+	{
+		if (UMaterialInterface* const Base = BeamMaterial.LoadSynchronous())
+		{
+			MaterialRayo = UMaterialInstanceDynamic::Create(Base, this);
+			if (MaterialRayo != nullptr)
+			{
+				MaterialRayo->SetVectorParameterValue(TEXT("Color"), BeamColor);
+
+				for (const TObjectPtr<UStaticMeshComponent>& Rayo : BeamMeshes)
+				{
+					if (Rayo != nullptr)
+					{
+						Rayo->SetMaterial(0, MaterialRayo);
+					}
+				}
+			}
+		}
+	}
+}
+
+void AWeaponBase::MostrarRayo(int32 Indice, const FVector& Desde, const FVector& Hasta, bool bImpacto)
 {
 	UWorld* const World = GetWorld();
-	if (World == nullptr)
+	if (World == nullptr || !BeamMeshes.IsValidIndex(Indice))
 	{
 		return;
 	}
 
+	UStaticMeshComponent* const Rayo = BeamMeshes[Indice];
+
 	const FVector Delta = Hasta - Desde;
 	const float Largo = Delta.Size();
 
-	if (BeamMesh != nullptr && Largo > 1.0f)
+	if (Rayo != nullptr && Largo > 1.0f)
 	{
 		// El cilindro del motor tiene su eje en Z y su origen en el CENTRO, asi
 		// que va al punto medio, mirando al blanco. FindBetweenNormals da la
@@ -90,32 +138,38 @@ void AWeaponBase::MostrarRayo(const FVector& Desde, const FVector& Hasta, bool b
 		// rotacion del actor seria el error de siempre, porque la malla se
 		// coloca en mundo.
 		const FVector Direccion = Delta / Largo;
-		BeamMesh->SetWorldLocation(Desde + Delta * 0.5f);
-		BeamMesh->SetWorldRotation(FQuat::FindBetweenNormals(FVector::UpVector, Direccion));
-		BeamMesh->SetWorldScale3D(FVector(BeamRadius / 50.0f, BeamRadius / 50.0f, Largo / 100.0f));
-		BeamMesh->SetHiddenInGame(false);
+		Rayo->SetWorldLocation(Desde + Delta * 0.5f);
+		Rayo->SetWorldRotation(FQuat::FindBetweenNormals(FVector::UpVector, Direccion));
+		Rayo->SetWorldScale3D(FVector(BeamRadius / 50.0f, BeamRadius / 50.0f, Largo / 100.0f));
+		Rayo->SetHiddenInGame(false);
 	}
 
-	if (MuzzleFlash != nullptr)
+	// El fogonazo y el chispazo son UNO por disparo, no uno por perdigon: los
+	// seis perdigones salen del mismo canyon, y seis luces en el mismo punto
+	// queman la imagen sin que se vea ninguna diferencia.
+	if (Indice == 0)
 	{
-		MuzzleFlash->SetWorldLocation(Desde);
-		MuzzleFlash->SetLightColor(BeamColor);
-		MuzzleFlash->SetVisibility(true);
-	}
-
-	if (ImpactFlash != nullptr)
-	{
-		// Sin impacto no hay chispazo: un tiro al vacio no ilumina nada, y
-		// encenderlo al final del alcance pondria una luz suelta en el aire.
-		if (bImpacto)
+		if (MuzzleFlash != nullptr)
 		{
-			ImpactFlash->SetWorldLocation(Hasta);
-			ImpactFlash->SetLightColor(BeamColor);
-			ImpactFlash->SetVisibility(true);
+			MuzzleFlash->SetWorldLocation(Desde);
+			MuzzleFlash->SetLightColor(BeamColor);
+			MuzzleFlash->SetVisibility(true);
 		}
-		else
+
+		if (ImpactFlash != nullptr)
 		{
-			ImpactFlash->SetVisibility(false);
+			// Sin impacto no hay chispazo: un tiro al vacio no ilumina nada, y
+			// encenderlo al final del alcance pondria una luz suelta en el aire.
+			if (bImpacto)
+			{
+				ImpactFlash->SetWorldLocation(Hasta);
+				ImpactFlash->SetLightColor(BeamColor);
+				ImpactFlash->SetVisibility(true);
+			}
+			else
+			{
+				ImpactFlash->SetVisibility(false);
+			}
 		}
 	}
 
@@ -126,9 +180,12 @@ void AWeaponBase::MostrarRayo(const FVector& Desde, const FVector& Hasta, bool b
 
 void AWeaponBase::ApagarRayo()
 {
-	if (BeamMesh != nullptr)
+	for (const TObjectPtr<UStaticMeshComponent>& Rayo : BeamMeshes)
 	{
-		BeamMesh->SetHiddenInGame(true);
+		if (Rayo != nullptr)
+		{
+			Rayo->SetHiddenInGame(true);
+		}
 	}
 	if (MuzzleFlash != nullptr)
 	{
@@ -253,6 +310,85 @@ bool AWeaponBase::Fire(AActor* Shooter)
 		? HitCamara.ImpactPoint
 		: OjosFin;
 
+	// Un trazo por perdigon. El calor, el retroceso y la cadencia ya han
+	// pasado una vez arriba: lo de aqui abajo es lo que se repite.
+	const int32 Trazos = FMath::Clamp(PelletsPerShot, 1, MaxPerdigones);
+
+	FHitResult Primero;
+	bool bAlgunImpacto = false;
+
+	for (int32 i = 0; i < Trazos; ++i)
+	{
+		FHitResult HitPerdigon;
+		const bool bEste = Perdigon(Shooter, PuntoMira, i, HitPerdigon);
+		if (bEste && !bAlgunImpacto)
+		{
+			// El primero que acierta es el que se le cuenta al Blueprint: con
+			// perdigones, el ultimo podria ser el que fallo.
+			Primero = HitPerdigon;
+		}
+		bAlgunImpacto = bAlgunImpacto || bEste;
+	}
+
+	Retroceder(Shooter);
+
+	BP_OnFired(Primero, bAlgunImpacto);
+	OnWeaponFired.Broadcast(Primero, bAlgunImpacto);
+	return true;
+}
+
+void AWeaponBase::Retroceder(AActor* Shooter)
+{
+	APawn* const Peon = Cast<APawn>(Shooter);
+	if (Peon == nullptr)
+	{
+		return;
+	}
+
+	// Solo un mando de jugador: a la IA le sobra con su dispersion, y subirle
+	// la punteria seria ayudarla a fallar dos veces por el mismo motivo.
+	if (APlayerController* const Mando = Cast<APlayerController>(Peon->GetController()))
+	{
+		if (RecoilPitch > 0.0f)
+		{
+			// Negativo sube la punteria: AddPitchInput positivo mira hacia
+			// abajo con la configuracion por defecto del motor.
+			Mando->AddPitchInput(-RecoilPitch * FMath::FRandRange(0.75f, 1.25f));
+		}
+		if (RecoilYaw > 0.0f)
+		{
+			Mando->AddYawInput(RecoilYaw * FMath::FRandRange(-1.0f, 1.0f));
+		}
+	}
+
+	if (CameraKick > 0.0f)
+	{
+		if (UAimCameraComponent* const Camara = Peon->FindComponentByClass<UAimCameraComponent>())
+		{
+			Camara->Golpe(CameraKick);
+		}
+	}
+}
+
+bool AWeaponBase::Perdigon(AActor* Shooter, const FVector& PuntoMira, int32 Indice, FHitResult& OutHit)
+{
+	UWorld* const World = GetWorld();
+	if (World == nullptr)
+	{
+		return false;
+	}
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(SpaceMountWeaponFire), /*bTraceComplex=*/true);
+	Params.AddIgnoredActor(this);
+	if (Shooter != nullptr)
+	{
+		Params.AddIgnoredActor(Shooter);
+	}
+	if (AActor* const Duenyo = GetOwner())
+	{
+		Params.AddIgnoredActor(Duenyo);
+	}
+
 	const FVector Inicio = GetMuzzleLocation();
 	// Se alarga un poco mas alla del punto de mira: si se corta justo ahi, un
 	// blanco a esa distancia exacta se queda en el canto del trazo y falla.
@@ -265,7 +401,7 @@ bool AWeaponBase::Fire(AActor* Shooter)
 		: DireccionBase;
 	const FVector Fin = Inicio + Direccion * Range;
 
-	FHitResult Hit;
+	FHitResult& Hit = OutHit;
 	const bool bImpacto = World->LineTraceSingleByChannel(Hit, Inicio, Fin, ECC_Visibility, Params);
 
 	// El ternario directo no compila: TSubclassOf<UDamageType> y UClass* no
@@ -310,13 +446,22 @@ bool AWeaponBase::Fire(AActor* Shooter)
 		if (Vida != nullptr)
 		{
 			OnTargetHit.Broadcast(Hit.GetActor(), Vida->IsDead(), MultiZona);
+
+			// El numero sale un poco por delante del impacto, hacia quien
+			// dispara: puesto justo en la superficie, el cuerpo del enemigo lo
+			// tapa a medias en cuanto el tiro entra de lado.
+			if (bShowDamageNumbers && DamageNumberClass != nullptr)
+			{
+				const FVector Lugar = Hit.ImpactPoint + (Inicio - Hit.ImpactPoint).GetSafeNormal() * 22.0f;
+				ADamageNumberActor::Mostrar(this, DamageNumberClass, Lugar, DanyoFinal, MultiZona, Vida->IsDead());
+			}
 		}
 	}
 
 	// El rayo que se ve de verdad. Antes esto era solo DrawDebugLine, que no
 	// sale en una compilacion de juego y ademas se dibuja plano encima de todo.
 	const FVector Destino = bImpacto ? Hit.ImpactPoint : Fin;
-	MostrarRayo(Inicio, Destino, bImpacto);
+	MostrarRayo(Indice, Inicio, Destino, bImpacto);
 
 #if ENABLE_DRAW_DEBUG
 	if (bDrawDebugTrace)
@@ -329,9 +474,15 @@ bool AWeaponBase::Fire(AActor* Shooter)
 	}
 #endif
 
-	BP_OnFired(Hit, bImpacto);
-	OnWeaponFired.Broadcast(Hit, bImpacto);
-	return true;
+	return bImpacto;
+}
+
+UTexture2D* AWeaponBase::GetHudSilhouette() const
+{
+	// Sincrona y no asincrona: el medidor se repinta en el fotograma en que
+	// desenfundas, no un rato despues, que es la misma razon por la que el
+	// pickup carga su malla asi.
+	return HudSilhouette.IsNull() ? nullptr : HudSilhouette.LoadSynchronous();
 }
 
 float AWeaponBase::GetCooldownRemaining() const

@@ -6,6 +6,7 @@
 #include "Systems/Inventory/InventoryComponent.h"
 #include "Systems/Inventory/ItemDataAsset.h"
 #include "Systems/Combat/HealthComponent.h"
+#include "Systems/Combat/AimCameraComponent.h"
 
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Actor.h"
@@ -255,6 +256,11 @@ void UEquipComponent::Draw()
 	EquippedActor->SetActorHiddenInGame(false);
 	bDrawn = true;
 
+	// El encuadre que pide el arma. Se manda desde aqui y no desde el Blueprint
+	// del personaje porque aqui ya esta el arma a mano: un arma nueva solo
+	// escribe su FOV y su brazo y la camara la obedece sin cablear nada.
+	AplicarEncuadreDeArma();
+
 	BP_OnDrawn(EquippedItem);
 	OnEquippedChanged.Broadcast(EquippedItem, true);
 }
@@ -278,6 +284,9 @@ void UEquipComponent::Holster()
 	const bool bEstaba = bDrawn;
 	bDrawn = false;
 
+	// Guardada el arma, la camara vuelve al encuadre del personaje.
+	AplicarEncuadreDeArma();
+
 	// Solo avisa si de verdad venia de estar fuera: si no, cada cambio de
 	// ranura dispararia el montaje de guardar sin haber sacado nada.
 	if (bEstaba)
@@ -285,6 +294,29 @@ void UEquipComponent::Holster()
 		BP_OnHolstered(EquippedItem);
 		OnEquippedChanged.Broadcast(EquippedItem, false);
 	}
+}
+
+void UEquipComponent::AplicarEncuadreDeArma()
+{
+	AActor* const Duenyo = GetOwner();
+	if (Duenyo == nullptr)
+	{
+		return;
+	}
+
+	UAimCameraComponent* const Camara = Duenyo->FindComponentByClass<UAimCameraComponent>();
+	if (Camara == nullptr)
+	{
+		return;
+	}
+
+	// Con el arma guardada se mandan ceros, que es lo que la camara entiende
+	// por "manda el personaje". Asi enfundar deshace el zoom del arma sin que
+	// haya que acordarse de guardar el valor anterior en ningun sitio.
+	const bool bPide = bDrawn && EquippedWeapon != nullptr;
+	Camara->SetWeaponFraming(
+		bPide ? EquippedWeapon->GetAimFovOverride() : 0.0f,
+		bPide ? EquippedWeapon->GetAimArmOverride() : 0.0f);
 }
 
 void UEquipComponent::DestroyEquipped()

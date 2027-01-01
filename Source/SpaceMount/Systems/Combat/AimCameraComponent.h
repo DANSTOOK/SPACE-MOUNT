@@ -61,6 +61,27 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Camara")
 	bool IsWeaponReady() const { return bArmaFuera; }
 
+	/**
+	 * La sacudida del disparo. Amplitud relativa: 1 es la de serie, 0 la apaga.
+	 *
+	 * La manda el arma, que es quien sabe si es una pistola o una escopeta.
+	 * Dura menos de dos decimas y se monta ENCIMA de la mezcla de encuadre,
+	 * asi que disparar mientras la camara todavia se acerca no pelea con ella.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Camara")
+	void Golpe(float Amplitud);
+
+	/**
+	 * El encuadre de guardia que pide el arma que se acaba de sacar.
+	 * Cero en cualquiera de los dos = el del personaje.
+	 *
+	 * Lo llama UEquipComponent al desenfundar y al enfundar, no el Blueprint:
+	 * asi un arma nueva solo tiene que escribir su numero y nadie tiene que
+	 * acordarse de cablear nada.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Camara")
+	void SetWeaponFraming(float Fov, float Brazo);
+
 	/** Cierto mientras la camara todavia se esta moviendo hacia su destino. */
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Camara")
 	bool IsBlending() const { return IsComponentTickEnabled(); }
@@ -131,6 +152,18 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara", meta = (ClampMin = "30.0", ClampMax = "2000.0"))
 	float AimTurnRate = 720.0f;
 
+	/** Lo que dura la sacudida del disparo. Mas larga se siente blanda. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Golpe", meta = (ClampMin = "0.02", ClampMax = "1.0", Units = "Seconds"))
+	float GolpeDuracion = 0.17f;
+
+	/** Cuanto se echa atras la camara en el golpe, en cm a amplitud 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Golpe", meta = (ClampMin = "0.0", Units = "Centimeters"))
+	float GolpeRetroceso = 13.0f;
+
+	/** Cuanto se ladea, en grados de alabeo a amplitud 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Golpe", meta = (ClampMin = "0.0", Units = "Degrees"))
+	float GolpeBalanceo = 1.1f;
+
 private:
 	/** Coge el brazo y la camara del dueno y guarda su encuadre de reposo. */
 	void Resolver();
@@ -150,7 +183,25 @@ private:
 	UPROPERTY()
 	TObjectPtr<UCameraComponent> Camara;
 
+	/** Mueve la camara por la sacudida. Devuelve false cuando ya se apago. */
+	bool AplicarGolpe(float DeltaTime);
+
 	bool bApuntando = false;
 	bool bArmaFuera = false;
 	bool bReposoLeido = false;
+
+	/** Lo que queda de sacudida, en segundos. */
+	float TiempoGolpe = 0.0f;
+	float AmplitudGolpe = 0.0f;
+	/** A que lado ladea este golpe. Se sortea por disparo. */
+	float SignoGolpe = 1.0f;
+
+	/** Donde esta la camara sin sacudida. Se lee una vez. */
+	FVector CamaraReposoLoc = FVector::ZeroVector;
+	FRotator CamaraReposoRot = FRotator::ZeroRotator;
+	bool bCamaraReposoLeida = false;
+
+	/** Lo que pide el arma en la mano. 0 = manda el personaje. */
+	float FovArma = 0.0f;
+	float BrazoArma = 0.0f;
 };

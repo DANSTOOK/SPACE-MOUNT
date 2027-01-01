@@ -4257,3 +4257,235 @@ Python, ya que el `LocalPlayer` no está expuesto.
 - **La pausa sin partida no se capturó aparte.** Es la misma comprobación
   `HayPartida` que el menú principal, que sí se vio en los dos estados.
 - **Sigue habiendo una sola ranura.** Los botones no ofrecen elegir.
+
+## Bloque 5 — Arsenal, props de los objetos y números de daño
+
+### El arma dejó de ser una: hay cuatro
+
+Hasta aquí el único arma jugable era el blaster. Ahora hay cuatro, y ninguna es
+una copia con otro número: cada una responde distinto al disparar.
+
+| Arma | Daño | Cadencia | Perdigones | Disparos | Cono | Peso |
+|---|---|---|---|---|---|---|
+| Pottercrull (blaster) | 25 | 0,25 s | 1 | 10 | 0° | 2,0 kg |
+| Carabina Krahe | **48** | 0,62 s | 1 | **6** | 0° | 4,2 kg |
+| Avispa MK-II | **11** | **0,09 s** | 1 | **26** | 1,1° | 2,6 kg |
+| Disgregador de plasma | 16 | 0,85 s | **4** | **4** | 4° | 5,5 kg |
+
+**El daño del disgregador es POR PERDIGÓN, no por disparo.** Cuatro por tiro, así
+que a bocajarro pone 64 y a diez metros casi nada. `PelletsPerShot` está acotado
+a `MaxPerdigones` = 6 porque cada perdigón tiene su propio cilindro de rayo y los
+seis se crean en el constructor: un array que crece en ejecución obligaría a
+generar componentes en caliente.
+
+**El cono se midió disparando, no se eligió.** Empezó en 7°, que a 7 m son 86 cm
+de radio: de cuatro perdigones entraba **uno**. A 4° entran tres:
+
+| Cono | Perdigones que aciertan a 7 m | Daño |
+|---|---|---|
+| 7° | 1 de 4 | 40 (y por un crítico) |
+| **4°** | **3 de 4** | 8 + 12 + 8 = **28** |
+
+Que los tres números sean distintos es la prueba de que la zona se aplica
+**por perdigón**: 8 = 16 × 0,5 (mano o pie), 12 = 16 × 0,75 (pierna).
+
+**La puntería del jugador sigue en cono 0** salvo el disgregador y la Avispa. Su
+mira está en el centro de la pantalla y un láser que no va exactamente ahí se
+siente roto; la dispersión es para las armas que la justifican.
+
+### La sensación de disparo: retroceso, sacudida y encuadre
+
+Tres cosas nuevas en `AWeaponBase`, todas por arma:
+
+- **`RecoilPitch` / `RecoilYaw`** llaman a `AddPitchInput` / `AddYawInput` del
+  `PlayerController`. El pitch va siempre hacia arriba con una variación de
+  ±25 %; el yaw es simétrico, para que el arma no se desvíe siempre al mismo
+  lado. Un enemigo sin controlador de jugador no retrocede, y es correcto.
+- **`CameraKick`** llama a `UAimCameraComponent::Golpe`, que echa la cámara
+  atrás y arriba y le mete roll. La fuerza **decae al cuadrado**
+  (`Amp × Resto²`), que es lo que hace que el golpe se note seco y no como un
+  empujón largo.
+- **`AimFovOverride` / `AimArmOverride`**: cada arma tiene su encuadre de
+  guardia. Los aplica `UEquipComponent::AplicarEncuadreDeArma`, llamado desde
+  `Draw` y desde `Holster`; 0 significa «el del personaje».
+
+Medido en PIE apuntando con cada una:
+
+| Arma | Brazo de cámara | FOV |
+|---|---|---|
+| Sin arma | 400 | 90 |
+| Pottercrull | 230 | 68 |
+| Disgregador | 300 | 80 |
+| Avispa | 260 | 74 |
+| **Carabina** | **170** | **50** |
+
+La carabina cierra a 50° de FOV, que es lo que la hace sentirse de precisión sin
+tener mira telescópica de verdad.
+
+**El golpe de cámara enciende el Tick y lo apaga solo.** `AplicarGolpe` devuelve
+si sigue vivo, y la condición de apagado pasó a `bLlegado && !bSacudiendo`: sin
+eso, un disparo durante la mezcla de zoom dejaba el tick encendido para siempre.
+
+### El rayo ya no es un cilindro gris
+
+`M_Laser_Beam` es aditivo, sin iluminar y a dos caras, con parámetro de color.
+`AWeaponBase::BeginPlay` crea un `UMaterialInstanceDynamic` y le escribe
+`Color` con el `BeamColor` del arma, así que **el color del rayo sale de un
+sitio solo**: antes el color estaba en la luz y el cilindro iba con el material
+por defecto.
+
+`bDrawDebugTrace` pasa a **false en las cinco armas**: ya hay un haz de verdad,
+y la línea de depuración encima se veía como un segundo disparo.
+
+### Los números de daño
+
+`ADamageNumberActor` es un actor con `UTextRenderComponent` que sube, se desvía
+a un lado y se desvanece. Lo genera `AWeaponBase::Perdigon` **después** de
+aplicar el daño, para que `IsDead()` ya recoja el disparo que mata.
+
+| Caso | Color |
+|---|---|
+| Impacto normal | blanco |
+| Zona crítica (multiplicador ≥ 1,5) | ámbar |
+| El disparo que mata | rojo |
+
+**No es UMG, y no por gusto.** Desde C++ no se puede rellenar un `TextBlock` de
+un widget cualquiera sin una clase base propia; un `TextRender` en el mundo se
+coloca donde entró el láser, que es justo donde hay que mirar.
+
+**Usa `DefaultTextMaterialTranslucent`, no el material de texto por defecto.**
+El de serie es *masked*: ignora el alfa, así que el número no se desvanecía,
+desaparecía de golpe.
+
+**Cada perdigón lleva su número y su desvío lateral al azar.** Sin el desvío,
+cuatro perdigones ponen cuatro números en el mismo píxel y se lee uno solo.
+
+Medido en PIE:
+
+| Caso | Resultado |
+|---|---|
+| Carabina al torso | **48**, enemigo 60 → 12 |
+| El siguiente | **48**, 12 → 0, número en **rojo** |
+| Disgregador, un tiro | **8 / 12 / 8**, vida 60 → 32 |
+| Tamaño en pantalla a 7,6 m | se lee; subido de 26 a **36** tras verlo |
+
+### Los objetos ya no son cubos
+
+Los 23 ítems tenían `WorldMesh` vacío: los montones del mapa eran **cubos con
+material**. Ahora hay **12 props** en `Art/Export/Props/`, generados por
+`Art/Scripts/props_arsenal.py`, repartidos por familia:
+
+| Prop | Ítems que lo usan |
+|---|---|
+| Lingote | Aleación de titanio, Fibra de carbono |
+| Bidón | Cartucho de oxígeno, Helio-3 |
+| Caja | Chatarra, Ración de campo |
+| Maletín | Botiquín BRP, Kit de parches |
+| Herramienta | Cortador de plasma, Escáner, Multiherramienta |
+| Cristal | Cristal de silicio, Fragmento alienígena |
+| Roca | Hielo de agua, Regolito lunar |
+| Artefacto | Llave Krahe, Moscovio-115 |
+| Placa | Núcleo de datos, Placa de circuito |
+| Vial | Estimulante BRP |
+| Celda | Célula de energía |
+| Baliza | Baliza de rescate |
+
+**La escala no se escribió a ojo: se deriva.** `WorldScale` vale
+`(1/0,6) × max(1, 25/lado_mayor)`. El `1/0,6` deshace la escala 0,6 a la que se
+colocan los pickups, para que el objeto se vea a su tamaño real; el segundo
+factor agranda lo que mida menos de 25 cm, porque un vial de 6 cm en el suelo
+lunar no se ve. Por eso el vial sale a 2,74 y el lingote a 1,67.
+
+**Las armas nuevas NO llevan `WorldMaterial`, a propósito.** `ApplyItemVisuals`
+sobrescribe **todas** las ranuras de material cuando ese campo está relleno, y
+estas mallas traen dos (cuerpo y acento). Dejarlo vacío es lo que conserva el
+acento de color.
+
+**Y hacía falta `OnConstruction`, no solo `BeginPlay`.** `ApplyItemVisuals`
+corría en `BeginPlay`, que en el editor no corre nunca: los montones colocados
+en el mapa seguían viéndose como cubos y solo se convertían en su prop al dar a
+Play. Es el mismo despiste de siempre — comprobar en el sitio donde se mira.
+
+### El medidor de calor ya es el arma que llevas
+
+`T_UI_BlasterSilueta` estaba **escrita dentro del material**, así que con la
+carabina en la mano la esquina seguía enseñando una pistola.
+
+- `AWeaponBase::HudSilhouette` (soft ref) y `GetHudSilhouette()`, que carga
+  **síncrono**: el medidor se repinta en el fotograma en que desenfundas.
+- `M_UI_ArmaCalor` es el material nuevo, con la silueta como **parámetro de
+  textura** además del `Calor` que ya había.
+- `AlDesenfundar` pide el arma al `UEquipComponent` y escribe el parámetro en
+  el material dinámico que el widget ya usaba para el calor.
+
+Las tres siluetas salen de `Art/Scripts/siluetas_armas.py`: render ortográfico
+de la malla de verdad, emisión blanca sobre transparente, mirando por el eje
+más fino y con el cañón horizontal — el mismo método que la del blaster.
+
+**`M_UI_WeaponHeat` no se pudo modificar, hubo que rehacerlo.** En UE 5.9
+`Material.expression_collection` **no está expuesto a Python**, así que a un
+material existente no se le pueden añadir ni releer nodos. Lo que sí se puede es
+crear uno nuevo con `MaterialEditingLibrary` y reapuntar el pincel del widget.
+`M_UI_WeaponHeat` queda sin usar.
+
+Visto en partida, no deducido: «Carabina Krahe **3 / 6**» con la silueta del
+fusil y «Disgregador de plasma **2 / 4**» con la del cañón acampanado.
+
+### El cielo: un cubemap sobre una esfera, no seis planos
+
+«Se ve cuadrado y con mala resolución» era exacto, y las dos cosas tenían causa
+distinta.
+
+**Lo cuadrado eran seis planos.** El cielo estaba montado como seis mallas con
+una textura por cara: seis juntas que ningún solape esconde del todo. Lo que
+hace Unreal —y lo que dice la documentación de Epic y los hilos de su foro— es
+muestrear un **cubemap por dirección**, con `TextureSampleParameterCube`
+alimentado por `CameraVector`, en un material **sin iluminar y a dos caras**
+sobre una **esfera**. Muestrear por dirección no tiene juntas porque no hay seis
+mallas.
+
+**Unreal no importa seis ficheros sueltos como cubemap.** Lee un panorama
+long-lat en `.hdr` o `.dds` y lo convierte él. De ahí
+`Art/Scripts/skybox_equirect.py`, que pasa las seis caras a un equirectangular
+de **4096×2048** con muestreo bilineal.
+
+| Antes | Ahora |
+|---|---|
+| 6 actores `SKY_*` con un plano cada uno | **1** actor `SKY_Cupula` con `SM_SkySphere` |
+| Textura por cara, `TA_CLAMP`, 1 % de solape | `T_SkyGalaxy_Cube`, un `TextureCube` |
+| Costuras en las 12 aristas | ninguna: no hay aristas |
+
+**Lo borroso son 512 píxeles por cara, y eso no lo arregla ningún import.** Una
+cara cubre 90°: para verse nítida a pantalla completa harían falta unos 1.920 px.
+Subir `MaxTextureSize` no inventa detalle. Lo que sí lo aporta es añadirlo
+aparte: el script siembra **28.840 estrellas** directamente en el panorama, en
+coordenadas esféricas.
+
+- **Repartidas de verdad por la esfera**: `theta = acos(1 − 2v)`. Sorteando
+  theta directamente se amontonan en los polos.
+- Brillo por ley de potencia y cuatro tonos (azulada, blanca, amarilla, rojiza).
+- **En el panorama y no como textura repetida en el material**: repetida se ve
+  el mosaico, y además una estrella puede cruzar donde antes había junta.
+
+La luz de cielo lee **el mismo cubemap** (`SLS_SPECIFIED_CUBEMAP`), así que el
+relleno de la escena tiene el color del cielo que se ve.
+
+### Lo que este bloque deja abierto
+
+- **El agarre de las tres armas nuevas está estimado, no medido.** Se modelaron
+  en el marco del blaster, así que comparten su rotación de agarre exacta, pero
+  la traslación es `(−3, 0, 0)` a ojo. Falta la medición contra el hueso
+  `hand_r` que sí tiene el blaster.
+- **Ninguna de las tres se ha disparado con ratón de verdad.** La sesión es
+  remota: el clic en segundo plano se rechaza y la captura de pantalla completa
+  devuelve 0×0. Todo se ejerció por `FireEquipped` y `RecogerDelSuelo`, que son
+  el camino real del input pero no el input.
+- **La Avispa no se probó disparando**, solo recogiéndola y desenfundándola.
+  Con 26 disparos a 0,09 s, su ráfaga completa es lo que falta por ver.
+- **El relleno apagado del medidor se lee más claro de lo pensado.** El verde
+  apagado es (0,05 / 0,22 / 0,09) y en pantalla contrasta poco con el relleno.
+- **Las tres armas nuevas no salen de ningún cofre ni enemigo**: están como
+  pickups delante del punto de aparición. Para una misión tendrán que entrar en
+  alguna `LootTable`.
+- **El terreno sigue blanco quemado.** La luz direccional está a 7,0 sobre un
+  material claro; no es del cielo nuevo.

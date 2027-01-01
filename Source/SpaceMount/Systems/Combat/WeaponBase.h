@@ -10,6 +10,7 @@ class UStaticMeshComponent;
 class UDamageType;
 class UPointLightComponent;
 class UMaterialInterface;
+class UTexture2D;
 
 /** Aviso de disparo para la presentacion: destello, sonido, decal. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnWeaponFired, const FHitResult&, Hit, bool, bImpacto);
@@ -44,6 +45,9 @@ class SPACEMOUNT_API AWeaponBase : public AActor
 
 public:
 	AWeaponBase();
+
+	/** Tope de trazos por disparo, y de rayos visibles. Ver PelletsPerShot. */
+	static constexpr int32 MaxPerdigones = 6;
 
 	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Arma")
 	FOnWeaponFired OnWeaponFired;
@@ -135,6 +139,21 @@ protected:
 	float SpreadDegrees = 0.0f;
 
 	/**
+	 * Trazos por disparo. 1 es un laser; varios son una escopeta de plasma.
+	 *
+	 * Con un solo trazo, un arma de corto alcance solo puede diferenciarse por
+	 * numeros —mas dano, menos cadencia—, y eso no se SIENTE distinto. Varios
+	 * perdigones en un cono si: de cerca entran todos y de lejos ninguno, sin
+	 * que haga falta una curva de caida de dano por distancia.
+	 *
+	 * El dano es POR PERDIGON, no por disparo: cuatro de 18 son 72 a bocajarro.
+	 * El tope son seis porque los rayos que se ven son componentes creados en
+	 * el constructor, y eso no puede ser un numero variable.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma", meta = (ClampMin = "1", ClampMax = "6"))
+	int32 PelletsPerShot = 1;
+
+	/**
 	 * Que clase de dano reparte. Es una clase y no un enum para que un escudo
 	 * psiquico del Capitulo 2 pueda filtrar sin tocar esta arma.
 	 */
@@ -144,6 +163,95 @@ protected:
 	/** Dibuja el rayo en PIE. Es greybox: sin esto no se ve adonde disparas. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Depuracion")
 	bool bDrawDebugTrace = true;
+
+	/**
+	 * Lo que el arma levanta la punteria por disparo, en grados.
+	 *
+	 * Va al MANDO, no a la camara: sube de verdad hacia donde apuntas, asi que
+	 * una rafaga larga se va alta y hay que corregir. Una sacudida de camara
+	 * sola se ve pero no cambia nada, y un arma sin retroceso se siente como
+	 * un puntero laser. El enemigo no tiene mando de jugador, asi que esto no
+	 * le afecta: su dispersion ya la lleva SpreadDegrees.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Retroceso", meta = (ClampMin = "0.0", ClampMax = "10.0", Units = "Degrees"))
+	float RecoilPitch = 0.45f;
+
+	/** Desvio lateral del retroceso, al azar a un lado o al otro. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Retroceso", meta = (ClampMin = "0.0", ClampMax = "10.0", Units = "Degrees"))
+	float RecoilYaw = 0.16f;
+
+	/**
+	 * Fuerza del golpe de camara. 0 lo apaga.
+	 *
+	 * Lo aplica UAimCameraComponent, que ya tiene el brazo y la camara a mano
+	 * y un Tick que se apaga solo. Un UCameraShake del motor habria pedido un
+	 * asset por arma y, en UE 5, el modulo de camaras como dependencia nueva.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Retroceso", meta = (ClampMin = "0.0", ClampMax = "10.0"))
+	float CameraKick = 1.0f;
+
+	/**
+	 * El numero de dano que sale sobre el blanco. Nulo = no sale ninguno.
+	 *
+	 * Lo genera el arma y no UHealthComponent porque aqui estan a mano las
+	 * tres cosas que el numero necesita: el punto de impacto, el dano ya
+	 * multiplicado por la zona y si ese disparo ha matado. OnTakeAnyDamage,
+	 * que es a lo que se engancha la vida, no trae punto de impacto.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Dano")
+	TSubclassOf<class ADamageNumberActor> DamageNumberClass;
+
+	/**
+	 * Si este arma pinta numeros de dano.
+	 *
+	 * Falso en el arma del enemigo: ver tu propio dano flotando sobre tu cabeza
+	 * no dice nada que la barra de vida no diga ya, y con tres enemigos
+	 * disparando la pantalla se llena de cifras delante de la mira.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Dano")
+	bool bShowDamageNumbers = true;
+
+public:
+	/**
+	 * La silueta que el medidor de calor pinta en la esquina.
+	 *
+	 * Va en el ARMA y no escrita en el widget porque el medidor tenia la del
+	 * blaster metida a mano: con la carabina en la mano seguia ensenyando una
+	 * pistola. El HUD pregunta al arma que lleva puesta y cambia la textura,
+	 * asi que un arma nueva solo tiene que traer la suya.
+	 *
+	 * Soft ref: es una textura de interfaz y no hace falta hasta que se
+	 * desenfunda.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|HUD")
+	UTexture2D* GetHudSilhouette() const;
+
+	/** FOV de guardia propio de esta arma. 0 = el del personaje. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Camara")
+	float GetAimFovOverride() const { return AimFovOverride; }
+
+	/** Brazo de camara propio de esta arma al apuntar. 0 = el del personaje. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Camara")
+	float GetAimArmOverride() const { return AimArmOverride; }
+
+protected:
+	/**
+	 * El encuadre que pide esta arma al apuntar, si pide alguno.
+	 *
+	 * Un rifle de precision y una pistola no se apuntan con el mismo plano, y
+	 * el zoom es la mitad de lo que distingue a un arma de otra. Cero quiere
+	 * decir "lo que diga el personaje", asi que el blaster no necesita tocar
+	 * nada y las armas nuevas solo escriben el valor que cambian.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Camara", meta = (ClampMin = "0.0", ClampMax = "170.0", Units = "Degrees"))
+	float AimFovOverride = 0.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Camara", meta = (ClampMin = "0.0", Units = "Centimeters"))
+	float AimArmOverride = 0.0f;
+
+	/** La textura de la silueta. Ver GetHudSilhouette. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|HUD")
+	TSoftObjectPtr<UTexture2D> HudSilhouette;
 
 public:
 	/** De donde sale el rayo: la boca del canyon, en el mundo. */
@@ -191,6 +299,30 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Space Mount|Arma|Efectos")
 	TObjectPtr<UStaticMeshComponent> BeamMesh;
 
+	/**
+	 * Los seis rayos, contando el de arriba como el primero.
+	 *
+	 * Son seis componentes fijos y no uno por perdigon creado al vuelo porque
+	 * los componentes nativos se crean en el constructor: su numero no puede
+	 * depender de una propiedad que un Blueprint hijo cambie. Un arma de un
+	 * solo trazo solo usa el primero y los otros cinco no cuestan nada
+	 * mientras esten ocultos.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Space Mount|Arma|Efectos")
+	TArray<TObjectPtr<UStaticMeshComponent>> BeamMeshes;
+
+	/**
+	 * Material del rayo. Vacio = el del cilindro del motor, que es gris mate.
+	 *
+	 * Es una soft ref y no una clase fija porque el material vive en Content y
+	 * el C++ no deberia depender de que exista para poder disparar. Al
+	 * arrancar se hace una instancia dinamica y se le escribe BeamColor, asi
+	 * que un material sirve para las cuatro armas y cada una sale de su color
+	 * sin crear cuatro instancias a mano.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Efectos")
+	TSoftObjectPtr<UMaterialInterface> BeamMaterial;
+
 	/** Fogonazo en la boca del arma. Se apaga con el rayo. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Space Mount|Arma|Efectos")
 	TObjectPtr<UPointLightComponent> MuzzleFlash;
@@ -217,7 +349,26 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Agarre")
 	FTransform HandGripTransform;
 
+	virtual void BeginPlay() override;
+
 private:
+	/**
+	 * Un trazo de los de un disparo: aplica dano, saca el numero y deja el
+	 * rayo colocado. Devuelve true si dio en algo.
+	 *
+	 * Esta aparte del Fire para que un arma de perdigones no sea un Fire
+	 * distinto: el calor, el retroceso y la cadencia pasan una vez por disparo
+	 * y esto pasa una vez por perdigon.
+	 */
+	bool Perdigon(AActor* Shooter, const FVector& PuntoMira, int32 Indice, FHitResult& OutHit);
+
+	/** Instancia dinamica del material del rayo, con el color ya escrito. */
+	UPROPERTY()
+	TObjectPtr<class UMaterialInstanceDynamic> MaterialRayo;
+
+	/** Sube la punteria y sacude la camara de quien acaba de disparar. */
+	void Retroceder(AActor* Shooter);
+
 	/**
 	 * De donde sale y adonde va el disparo.
 	 *
@@ -242,7 +393,7 @@ private:
 	void Enfriar();
 
 	/** Coloca el cilindro entre dos puntos y enciende los destellos. */
-	void MostrarRayo(const FVector& Desde, const FVector& Hasta, bool bImpacto);
+	void MostrarRayo(int32 Indice, const FVector& Desde, const FVector& Hasta, bool bImpacto);
 
 	UFUNCTION()
 	void ApagarRayo();

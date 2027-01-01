@@ -152,6 +152,15 @@ private:
 
 	void Holster();
 
+	/**
+	 * Le dice a la camara que encuadre pide el arma que hay en la mano.
+	 *
+	 * Busca UAimCameraComponent por clase en el mismo actor, que es el
+	 * desacoplamiento de siempre del proyecto: no castea al personaje, asi que
+	 * un peon sin camara de apuntado simplemente no tiene nada que cambiar.
+	 */
+	void AplicarEncuadreDeArma();
+
 	/** Fuera del mundo: ya no esta en la mochila. */
 	void DestroyEquipped();
 

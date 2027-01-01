@@ -59,6 +59,92 @@ void UAimCameraComponent::Resolver()
 		// el brazo solo cede ante geometria de verdad.
 		Brazo->ProbeSize = 5.0f;
 	}
+
+	// La posicion de reposo de la camara dentro del brazo, para poder
+	// devolverla tras la sacudida. Se lee del Blueprint por lo mismo que el
+	// encuadre: no es cosa del C++ decidir donde la puso el artista.
+	if (!bCamaraReposoLeida && Camara != nullptr)
+	{
+		CamaraReposoLoc = Camara->GetRelativeLocation();
+		CamaraReposoRot = Camara->GetRelativeRotation();
+		bCamaraReposoLeida = true;
+	}
+}
+
+void UAimCameraComponent::Golpe(float Amplitud)
+{
+	if (Amplitud <= 0.0f || GolpeDuracion <= 0.0f)
+	{
+		return;
+	}
+
+	Resolver();
+	if (Camara == nullptr)
+	{
+		return;
+	}
+
+	// Se reinicia entero en vez de acumularse: en una rafaga, sumar golpes
+	// acabaria sacando la camara de sitio en vez de sacudirla.
+	TiempoGolpe = GolpeDuracion;
+	AmplitudGolpe = Amplitud;
+	SignoGolpe = FMath::RandBool() ? 1.0f : -1.0f;
+
+	SetComponentTickEnabled(true);
+}
+
+void UAimCameraComponent::SetWeaponFraming(float Fov, float BrazoNuevo)
+{
+	if (FMath::IsNearlyEqual(FovArma, Fov) && FMath::IsNearlyEqual(BrazoArma, BrazoNuevo))
+	{
+		return;
+	}
+
+	FovArma = Fov;
+	BrazoArma = BrazoNuevo;
+
+	Resolver();
+	if (Brazo != nullptr || Camara != nullptr)
+	{
+		SetComponentTickEnabled(true);
+	}
+}
+
+bool UAimCameraComponent::AplicarGolpe(float DeltaTime)
+{
+	if (Camara == nullptr)
+	{
+		return false;
+	}
+
+	if (TiempoGolpe <= 0.0f)
+	{
+		return false;
+	}
+
+	TiempoGolpe -= DeltaTime;
+
+	if (TiempoGolpe <= 0.0f)
+	{
+		TiempoGolpe = 0.0f;
+		Camara->SetRelativeLocation(CamaraReposoLoc);
+		Camara->SetRelativeRotation(CamaraReposoRot);
+		return false;
+	}
+
+	// Al cuadrado: el golpe pega fuerte y se va rapido. Lineal se siente
+	// como un empujon lento, no como un disparo.
+	const float Resto = TiempoGolpe / GolpeDuracion;
+	const float Fuerza = AmplitudGolpe * Resto * Resto;
+
+	Camara->SetRelativeLocation(CamaraReposoLoc + FVector(-GolpeRetroceso * Fuerza, 0.0f, GolpeRetroceso * 0.3f * Fuerza));
+
+	FRotator Giro = CamaraReposoRot;
+	Giro.Roll += GolpeBalanceo * Fuerza * SignoGolpe;
+	Giro.Pitch += GolpeBalanceo * 0.8f * Fuerza;
+	Camara->SetRelativeRotation(Giro);
+
+	return true;
 }
 
 void UAimCameraComponent::SetAiming(bool bNuevoApuntando)
@@ -145,8 +231,10 @@ void UAimCameraComponent::Destino(float& OutBrazo, float& OutFov, FVector& OutOf
 	// preguntar primero por bArmaFuera dejaria el zoom sin aplicar nunca.
 	if (bApuntando)
 	{
-		OutBrazo = ArmLengthAim;
-		OutFov = FovAim;
+		// El arma manda sobre el personaje si pide algo: un rifle cierra mas
+		// el plano que una pistola. Cero quiere decir "no pido nada".
+		OutBrazo = (BrazoArma > 0.0f) ? BrazoArma : ArmLengthAim;
+		OutFov = (FovArma > 0.0f) ? FovArma : FovAim;
 		OutOffset = SocketOffsetAim;
 		return;
 	}
@@ -190,9 +278,15 @@ void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 		bLlegado &= FMath::IsNearlyEqual(Camara->FieldOfView, FovDestino, 0.1f);
 	}
 
+	// La sacudida va ENCIMA de la mezcla, no en vez de ella: toca la
+	// transformada relativa de la camara dentro del brazo, y la mezcla toca el
+	// largo del brazo y el FOV. Asi disparar mientras la camara se acerca no
+	// interrumpe el acercamiento.
+	const bool bSacudiendo = AplicarGolpe(DeltaTime);
+
 	// FInterpTo es asintotico: nunca llega del todo. Sin este corte el
 	// componente tickearia para siempre por centesimas de grado.
-	if (bLlegado)
+	if (bLlegado && !bSacudiendo)
 	{
 		if (Brazo != nullptr)
 		{
