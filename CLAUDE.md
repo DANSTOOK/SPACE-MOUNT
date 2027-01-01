@@ -3473,3 +3473,39 @@ y es la cápsula, no la animación: el personaje de pie flota lo mismo.
 
 **El cuello ya no cuenta como crítico.** Estaba anotado como cabo suelto: con
 las dos cápsulas, un tiro al cuello quitaba 62,5 en vez de 45. Ahora da 1,8.
+
+### El pase de tester tras pasar a centímetros
+
+Reexportar el personaje toca el esqueleto de todo lo que lo usa, así que el
+pase repasa los cuatro bloques enteros, no solo lo que cambió. Todo en PIE en
+`L_TestSandbox`, llamando a las funciones por su camino real.
+
+| Sistema | Comprobación | Resultado |
+|---|---|---|
+| Mochila | recoger los 12 pickups del mapa | 40 casillas, 10 ocupadas, **53,2 kg** |
+| Barra rápida | teclas 3, 7, 9, 1 | ranuras **2, 6, 8, 0** |
+| Barra rápida | ciclar +1 y luego −9 | vuelve a la misma ranura |
+| Cofres | capacidad de los tres | **24 / 16 / 8**, con botín en los tres |
+| Cofres | `TransferSlotTo` cofre → mochila | saca **3**, la mochila pasa de 55 a 58 |
+| Crafteo | kit de parches a mano | Chatarra **16 → 14**, kits **3 → 4** |
+| Crafteo | placa de circuito sin banco | **`false`**, y no gasta nada |
+| Crafteo | la misma en el banco | Cristal **6 → 4**, placas **0 → 1** |
+| Crafteo | baliza bloqueada | `false` |
+| Crafteo | recetas listadas | **3** a mano, **6** en el banco |
+| Arma | empuñar y desenfundar | ranura 2, `IsDrawn` cierto |
+| Arma | sitio en la mano | **15,64 cm** del hueso, escala 0,9 |
+| Cámara | los tres encuadres | 320/80 → **230/68** → 320/80 |
+| Arma | sobrecalentamiento | 10 disparos salen, **11 a 13 no**, tras 5 s vuelve |
+| Zonas | con el daño base de 25 | cabeza **62,5**, torso 25, pantorrilla 18,8, antebrazo **15** |
+| Enemigo | al morir | **3 pickups** en el suelo |
+| IA | blanco y encare | a 652 cm, **0,0° de desvío** |
+| IA | daño recibido | el enemigo bajó al jugador a **24 / 100** solo |
+| Muerte | aplicar 500 de daño | 0 de vida, `MOVE_NONE` |
+| Reaparición | a los 3 s | **100 de vida**, `MOVE_WALKING`, mismo peón |
+| Reaparición | la mochila | **11 casillas** antes y después |
+| Menú | `L_MainMenu` en PIE | arranca con el ratón libre |
+
+**Lo que este pase NO cubre.** La sesión de Windows estaba bloqueada, así que no
+hubo ratón ni teclado de verdad: ningún botón se pulsó y las teclas se
+ejercieron llamando a las funciones del Blueprint. Tampoco se miró el HUD a
+tamaño real en esta tanda, aunque sí en la captura de antes del pase.
