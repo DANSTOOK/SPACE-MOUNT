@@ -9,6 +9,7 @@
 #include "Systems/Inventory/ItemDataAsset.h"
 
 #include "Components/CapsuleComponent.h"
+#include "Components/WidgetComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "Math/RandomStream.h"
@@ -25,6 +26,20 @@ AEnemyBase::AEnemyBase()
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
+
+	// La chapa de estado. La clase del widget la pone el Blueprint hijo: aqui
+	// solo se declara el hueco, que es la misma division que con el arma.
+	StatusWidget = CreateDefaultSubobject<UWidgetComponent>(TEXT("StatusWidget"));
+	StatusWidget->SetupAttachment(GetRootComponent());
+	StatusWidget->SetRelativeLocation(FVector(0.0f, 0.0f, StatusWidgetHeight));
+	StatusWidget->SetWidgetSpace(EWidgetSpace::Screen);
+	StatusWidget->SetDrawAtDesiredSize(true);
+	// Que no pare el trazo del laser ni el raton: es decoracion.
+	StatusWidget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	StatusWidget->SetGenerateOverlapEvents(false);
+	// Nace apagada. Se enciende sola al sospechar o al recibir el primer tiro;
+	// un mapa con la vida de todo el mundo siempre a la vista es ruido.
+	StatusWidget->SetHiddenInGame(true);
 
 	// Que el trazo del laser pueda darle: el canal de visibilidad es el que usa
 	// el arma, y una capsula que lo ignore seria invulnerable sin decirlo.
@@ -49,6 +64,21 @@ void AEnemyBase::BeginPlay()
 		if (!Health->OnDeath.IsAlreadyBound(this, &AEnemyBase::HandleDeath))
 		{
 			Health->OnDeath.AddDynamic(this, &AEnemyBase::HandleDeath);
+		}
+		if (!Health->OnHealthChanged.IsAlreadyBound(this, &AEnemyBase::HandleHealthChanged))
+		{
+			Health->OnHealthChanged.AddDynamic(this, &AEnemyBase::HandleHealthChanged);
+		}
+	}
+
+	if (StatusWidget != nullptr)
+	{
+		// La altura es EditDefaultsOnly, asi que un Blueprint puede subirla; el
+		// constructor corrio antes de que ese valor se cargara.
+		StatusWidget->SetRelativeLocation(FVector(0.0f, 0.0f, StatusWidgetHeight));
+		if (StatusWidgetMaxDistance > 0.0f)
+		{
+			StatusWidget->SetCullDistance(StatusWidgetMaxDistance);
 		}
 	}
 
@@ -76,6 +106,14 @@ void AEnemyBase::BeginPlay()
 void AEnemyBase::HandleDeath(AActor* Killer)
 {
 	UE_LOG(LogSpaceMountEnemy, Log, TEXT("%s abatido."), *GetNameSafe(this));
+
+	// Un cadaver no vigila ni tiene barra de vida. Se apaga aqui y no en el
+	// Blueprint porque morir es lo mismo para todos los enemigos.
+	SetAwareness(EEnemyAwareness::Tranquilo, 0.0f);
+	if (StatusWidget != nullptr)
+	{
+		StatusWidget->SetHiddenInGame(true);
+	}
 
 	// El botin primero: si el cuerpo se borra antes, el transform del que salen
 	// los pickups ya no vale nada.
@@ -185,6 +223,57 @@ void AEnemyBase::DropLoot()
 bool AEnemyBase::IsDead() const
 {
 	return Health != nullptr && Health->IsDead();
+}
+
+void AEnemyBase::HandleHealthChanged(float NewHealth, float MaxHealth, float Delta, const UDamageType* DamageType)
+{
+	if (StatusWidget == nullptr || IsDead())
+	{
+		return;
+	}
+
+	if (MaxHealth > 0.0f && NewHealth < MaxHealth)
+	{
+		StatusWidget->SetHiddenInGame(false);
+	}
+}
+
+bool AEnemyBase::IsWeaponReady_Implementation() const
+{
+	// Guardia solo cuando te ha visto de verdad. Durante la sospecha todavia
+	// esta mirando, no apuntando: si levantara el arma con la interrogacion
+	// encima, la interrogacion no significaria nada.
+	return Awareness == EEnemyAwareness::Alerta && !IsDead();
+}
+
+void AEnemyBase::SetAwareness(EEnemyAwareness NuevoEstado, float Fraccion)
+{
+	const float Limpia = FMath::Clamp(Fraccion, 0.0f, 1.0f);
+
+	// Sin esta guarda el delegado suena doce veces por segundo, que es el
+	// ritmo del medidor, y el widget se repinta entero cada vez. Solo se avisa
+	// cuando cambia el estado o cuando la barra se mueve de forma apreciable.
+	const bool bCambiaEstado = (NuevoEstado != Awareness);
+	const bool bCambiaBarra = !FMath::IsNearlyEqual(Limpia, AwarenessFraction, 0.01f);
+	if (!bCambiaEstado && !bCambiaBarra)
+	{
+		return;
+	}
+
+	Awareness = NuevoEstado;
+	AwarenessFraction = Limpia;
+
+	// La chapa se ve en cuanto hay algo que contar. Tranquilo y a cero es el
+	// unico caso en que no hay nada.
+	if (StatusWidget != nullptr && !IsDead())
+	{
+		const bool bAlgoQueContar = (Awareness != EEnemyAwareness::Tranquilo)
+			|| (Health != nullptr && Health->GetHealthPercent() < 1.0f);
+		StatusWidget->SetHiddenInGame(!bAlgoQueContar);
+	}
+
+	OnAwarenessChanged.Broadcast(Awareness, AwarenessFraction);
+	BP_OnAwarenessChanged(Awareness, AwarenessFraction);
 }
 
 void AEnemyBase::SetTarget(AActor* Blanco)

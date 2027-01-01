@@ -3687,3 +3687,161 @@ que su capítulo tenga mapa y alguien ajuste el tacto jugando.
   saltará distinto.
 - **Nadie lee la gravedad todavía salvo el movimiento.** `GetGravityInEarthG`
   está para el jetpack y la UI y no lo llama nadie.
+
+## El skybox, la chapa del enemigo y el bloque del arma
+
+### El skybox: seis planos, y las estrellas aparte
+
+El cubemap que dejó el usuario ya estaba importado en
+`Contenido_planetas_pruebas/skybox/sky_Box/` como seis texturas sueltas. Se
+montan como **seis planos** de `/Engine/BasicShapes/Plane` alrededor del mapa,
+en `Content/SpaceMount/Environment/Skybox/`, con `M_Skybox_Face` (dominio
+**sin iluminación**, a dos caras) y una instancia por cara.
+
+| Cara | Actor | Posición | `unreal.Rotator(roll, pitch, yaw)` |
+|---|---|---|---|
+| bottom4 | `SKY_Suelo` | (0, 0, −S) | (0, 0, 0) |
+| top3 | `SKY_Techo` | (0, 0, +S) | (180, 0, 0) |
+| front5 | `SKY_Frente` | (+S, 0, 0) | (0, 90, 0) |
+| back6 | `SKY_Fondo` | (−S, 0, 0) | (0, −90, 0) |
+| right1 | `SKY_Dcha` | (0, +S, 0) | (90, 0, 0) |
+| left2 | `SKY_Izda` | (0, −S, 0) | (−90, 0, 0) |
+
+`S` son 30.000 cm y la escala es **606**, que es `2S/100 × 1,01`: ese **1 % de
+solape es lo que mata las costuras**. Las seis texturas pasan además a
+`TA_CLAMP`, porque con repetición el borde se refleja y la junta se ve.
+
+**El otro asset del skybox no se puede usar.** En la carpeta gemela con espacios
+(`Contenido planetas pruebas`) hay un `SpaceSB`, y el motor **no lo lee**: un
+`scan_paths_synchronous(force_rescan=True)` sobre esa ruta devuelve cero assets.
+No es que falte un paso: esa carpeta está rota. Las seis caras buenas son las de
+`Contenido_planetas_pruebas`, con guiones bajos.
+
+#### «Se ve muy borroso»: no era el import, eran 512 píxeles
+
+El usuario lo reportó y la medida lo confirmó: los seis `.exr` de origen son de
+**512×512**. Una cara de cubo cubre 90°, así que para que se vea nítida a pantalla
+completa harían falta unos 1.920 píxeles por cara. **Ningún ajuste de import
+arregla eso**; subir el `MaxTextureSize` o quitar la compresión no inventa
+detalle que no está.
+
+La salida es añadir el detalle fino aparte: `T_Stars`, un campo de estrellas
+**generado por script** a 2048² que se repite, multiplicado por `TilingEstrellas`
+y **sumado** al nebuloso de la cara. Sumado y no mezclado: una estrella es luz
+*encima* del fondo, no un trozo del fondo cambiado de color. El generador es
+`Art/Source/Skybox/` — 9.000 estrellas tenues con brillo de ley de potencia,
+55 gigantes con halo, cuatro tonos y envoltura para que teja.
+
+### La chapa del enemigo: `?` antes de `!`
+
+`AEnemyBase` lleva un `UWidgetComponent` en espacio de **pantalla**
+(`WBP_EnemyStatus`) con el icono de alerta, la barra de sospecha y la de vida.
+La vida se oculta sola cuando está llena: una barra al 100 % sobre cada enemigo
+es ruido.
+
+El estado es un enum de tres, `EEnemyAwareness`, y un delegado
+`OnAwarenessChanged(Estado, Fraccion)`.
+
+| Estado | Qué se ve |
+|---|---|
+| Tranquilo | nada |
+| Sospecha | **`?`** que se va encendiendo, con la barra al nivel de sospecha |
+| Alerta | **`!`** ámbar a plena opacidad |
+
+**La percepción ya no engancha al recibir el estímulo.** `AlPercibir` solo
+registra; quien decide es `ActualizarSospecha`, un temporizador a 12 Hz que sube
+`(Paso / DetectionTime)` con ganancia de **0,55 a 1,9 según la cercanía** y baja
+`Paso / ForgetTime`. Con el enganche en el estímulo no había ventana de
+sospecha: el enemigo pasaba de no verte a dispararte, así que **no había
+momento en el que pintar el `?`**.
+
+Dos detalles que costaron:
+
+- **`Soltar()` tiene que recortar la sospecha a 0,6.** Sin eso, el siguiente
+  tic de 12 Hz la encontraba todavía en 1,0 y volvía a enganchar al instante.
+- **El delegado solo se emite si algo cambió de verdad** (de estado, o la
+  fracción más de 0,01). Si no, son doce avisos por segundo por enemigo.
+
+`ICombatPoseInterface` (en `Core/`) existe para el cabo suelto de la pose de
+guardia del enemigo: `ABP_Astronaut` no puede castear a `AEnemyBase` desde el
+DSL, y una interfaz sí se puede llamar con `(message ...)`. **La interfaz está
+compilada y el enemigo la implementa, pero el AnimBP todavía no la llama.**
+
+### El bloque del arma: balas, nombre y humo
+
+La esquina del arma ya no es solo la silueta:
+
+| Widget | Qué es |
+|---|---|
+| `BalasText` | **10 / 10**, fuente 30 en negrita; blanco, **ámbar a 3 o menos** y rojo al sobrecalentar |
+| `NombreArmaText` | el nombre del arma, leído del catálogo |
+| `Humo1-3` | tres bocanadas que suben y se desvanecen mientras está caliente |
+
+El arma se llama **Pottercrull**: se cambió el `DisplayName` de
+`DA_PistolaLaser`, no el `ItemID`, que sigue siendo la clave canónica de recetas
+y guardado. Por eso el aviso del suelo pasó a decir «Recoger Pottercrull» **sin
+tocar nada más**: el nombre sale del ítem en los dos sitios.
+
+El humo se mueve en el `Tick` del HUD, como el medidor de calor y por el mismo
+motivo: el delegado solo avisa al empezar y al acabar el enfriado. `MoverHumo`
+toma `Fraction(tiempo × 0,55 + desfase)` y con eso desplaza, escala y desvanece
+cada bocanada; el desfase (0, 0,37, 0,68) es lo que hace que no vayan las tres
+a la vez.
+
+`MostrarArma` enciende y apaga los tres juntos, así que el nombre y las balas no
+pueden quedarse en pantalla sin la silueta. Lo llaman `AlDesenfundar`,
+`AlMorirJugador`, `AlReaparecer` y el `Construct`.
+
+#### «No se pinta en partida»: era dónde miraba, no el juego
+
+El bloque no aparecía en ninguna captura, y tampoco la silueta que ya existía
+de antes. La maqueta del widget era correcta, así que parecía un fallo de
+visibilidad en ejecución. Cuatro pasos para descartarlo, cada uno porque el
+anterior no bastó:
+
+1. **Forzar `MostrarArma true` en el `Construct`** — seguía sin verse.
+2. **Buscar el widget vivo desde Python** — imposible:
+   `unreal.WidgetBlueprintLibrary` **no está expuesto**, así que
+   `GetAllWidgetsOfClass` no existe, y el HUD no cuelga de ninguna variable del
+   peón ni del controlador.
+3. **`PrintString` desde el DSL** — lo rechaza por posición: el tercer
+   argumento cae en el pin `TextColor`.
+4. **Usar el texto de vida como testigo**, que es lo único del HUD que sí se ve.
+   Escribió **`C3 fin`**: el `Construct` llega entero y `MostrarArma` se ejecuta.
+
+Con eso el fallo ya no podía ser el grafo, así que se midió la geometría: el
+HUD se compone a **1912 × 1080** y el visor de PIE mide **1526 × 862**. El
+bloque va al 87 % del alto — y en la ventana del editor **el tercio inferior
+del visor queda detrás del navegador de contenido**. Confirmado subiendo los
+seis widgets al ancla de arriba a la derecha: ahí se ven perfectamente, con la
+silueta verde, `POTTERCRULL` y `10 / 10`. Devueltos después a su esquina.
+
+**Regla: antes de dar por roto un widget anclado abajo, comprobar que esa parte
+del visor se ve.** `shot showui` captura la ventana del editor entera, y ahí el
+juego está parcialmente tapado por los paneles acoplados.
+
+### Comprobado en PIE
+
+| Caso | Resultado |
+|---|---|
+| Recoger la pistola con `RecogerDelSuelo` | ranura **0**, `HasEquippable` cierto |
+| Desenfundar | `IsDrawn` cierto |
+| Trece disparos seguidos | salen **10**, el 11, 12 y 13 los frena el calor |
+| Tras 5,5 s | vuelve a disparar |
+| Bloque del arma en partida | silueta **verde**, `POTTERCRULL`, **10 / 10** |
+| Aviso del suelo tras el cambio de nombre | «Recoger **Pottercrull**» |
+| Chapa del enemigo, sospecha 0,066 | **`?`** con la barra en el primer tramo |
+| Chapa del enemigo, sospecha 1,0 | **`!`** ámbar sobre los dos enemigos |
+| Olvidar al alejarse 9.000 cm | los tres vuelven a **Tranquilo** |
+
+### Lo que esta tanda deja abierto
+
+- **La pose de guardia del enemigo sigue sin prender.** `ICombatPoseInterface`
+  está compilada y `AEnemyBase` la implementa, pero `ABP_Astronaut` todavía
+  consulta el cast que no funciona. Falta cambiarlo por `(message ...)`.
+- **El inventario no se ha tocado en esta tanda.** Lo de hacer el arrastre más
+  fluido y trabajar los avisos de recoger y de los cofres sigue pendiente.
+- **Quedan costuras tenues** en algunas juntas del skybox, y el terreno lunar
+  se sigue viendo blanco quemado.
+- **El `?` arranca muy apagado** (opacidad 0,35 al principio, por diseño). Si se
+  quiere que se lea antes, subir el mínimo de la interpolación.

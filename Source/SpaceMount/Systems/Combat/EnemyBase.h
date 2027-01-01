@@ -5,11 +5,35 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Systems/Inventory/ItemTypes.h"
+#include "Core/CombatPoseInterface.h"
 #include "EnemyBase.generated.h"
 
 class UHealthComponent;
 class APickupActorBase;
 class AWeaponBase;
+class UWidgetComponent;
+
+/**
+ * Cuanto sabe de ti.
+ *
+ * No son dos estados sino tres, y el del medio es el que se pidio: el enemigo
+ * tiene que DUDAR antes de verte, con su interrogacion encima, para que haya
+ * un momento en el que todavia puedes agacharte o apartarte. Con solo «te veo
+ * / no te veo» la deteccion es instantanea y no se puede jugar contra ella.
+ */
+UENUM(BlueprintType)
+enum class EEnemyAwareness : uint8
+{
+	/** Ni te huele. Nada encima de la cabeza. */
+	Tranquilo	UMETA(DisplayName = "Tranquilo"),
+	/** Algo ha visto: interrogacion llenandose. Todavia no dispara. */
+	Sospecha	UMETA(DisplayName = "Sospecha"),
+	/** Te ha visto: exclamacion, guardia y fuego. */
+	Alerta		UMETA(DisplayName = "Alerta")
+};
+
+/** Estado y fraccion 0..1 de lo llena que esta la sospecha. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnEnemyAwarenessChanged, EEnemyAwareness, Estado, float, Fraccion);
 
 /**
  * Lo que se puede matar y suelta cosas.
@@ -23,12 +47,41 @@ class AWeaponBase;
  * segun a quien le des, y uno de los dos acabaria divergiendo.
  */
 UCLASS(Abstract, Blueprintable, meta = (DisplayName = "Enemy Base"))
-class SPACEMOUNT_API AEnemyBase : public ACharacter
+class SPACEMOUNT_API AEnemyBase : public ACharacter, public ICombatPoseInterface
 {
 	GENERATED_BODY()
 
 public:
 	AEnemyBase();
+
+	/**
+	 * Cuanto sabe de ti, y lo llena que esta la barra de sospecha.
+	 *
+	 * La UI se suscribe a esto; no pregunta en bucle. Quien lo escribe es el
+	 * AEnemyAIController, que es el unico que mide.
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Enemigo|Alerta")
+	FOnEnemyAwarenessChanged OnAwarenessChanged;
+
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Enemigo|Alerta")
+	void SetAwareness(EEnemyAwareness NuevoEstado, float Fraccion);
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo|Alerta")
+	EEnemyAwareness GetAwareness() const { return Awareness; }
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo|Alerta")
+	float GetAwarenessFraction() const { return AwarenessFraction; }
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo")
+	UWidgetComponent* GetStatusWidget() const { return StatusWidget; }
+
+	/**
+	 * La guardia del enemigo: cierto en cuanto te ha visto de verdad.
+	 *
+	 * Va por interfaz y no por un cast en el AnimBP porque ese cast no prende
+	 * desde el DSL, y era justo por eso que el enemigo no sostenia la pose.
+	 */
+	virtual bool IsWeaponReady_Implementation() const override;
 
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo")
 	UHealthComponent* GetHealth() const { return Health; }
@@ -88,8 +141,40 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Enemigo", meta = (DisplayName = "On Target Changed"))
 	void BP_OnTargetChanged(AActor* Blanco);
 
+	/**
+	 * Ha cambiado lo que sabe de ti. El Blueprint decide el gesto: erguirse al
+	 * sospechar, el respingo al verte.
+	 */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Enemigo|Alerta", meta = (DisplayName = "On Awareness Changed"))
+	void BP_OnAwarenessChanged(EEnemyAwareness Estado, float Fraccion);
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Space Mount|Enemigo")
 	TObjectPtr<UHealthComponent> Health;
+
+	/**
+	 * La chapa que flota sobre la cabeza: barra de vida e icono de alerta.
+	 *
+	 * En espacio de PANTALLA, no de mundo. En mundo habria que girarla hacia
+	 * la camara cada fotograma y ademas encogeria con la distancia hasta no
+	 * leerse; en pantalla el motor ya la mantiene de cara y del mismo tamanyo,
+	 * que es lo que se quiere de un indicador.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Space Mount|Enemigo")
+	TObjectPtr<UWidgetComponent> StatusWidget;
+
+	/** Altura a la que cuelga sobre el origen del actor. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Enemigo", meta = (Units = "Centimeters"))
+	float StatusWidgetHeight = 112.0f;
+
+	/** Mas lejos que esto, la chapa se apaga: a 30 m no se lee y estorba. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Enemigo", meta = (ClampMin = "0.0", Units = "Centimeters"))
+	float StatusWidgetMaxDistance = 3500.0f;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Space Mount|Enemigo|Alerta")
+	EEnemyAwareness Awareness = EEnemyAwareness::Tranquilo;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Space Mount|Enemigo|Alerta", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float AwarenessFraction = 0.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Enemigo")
 	FText EnemyName;
@@ -152,6 +237,16 @@ protected:
 private:
 	UFUNCTION()
 	void HandleDeath(AActor* Killer);
+
+	/**
+	 * Un enemigo herido ensenya la barra aunque no te haya visto.
+	 *
+	 * Hace falta porque se puede disparar a uno por la espalda: sin esto la
+	 * chapa solo aparece al sospechar, y un enemigo al que acabas de quitar
+	 * media vida seguiria sin barra hasta que se diera la vuelta.
+	 */
+	UFUNCTION()
+	void HandleHealthChanged(float NewHealth, float MaxHealth, float Delta, const UDamageType* DamageType);
 
 	/** Tira la tabla y genera un pickup por entrada que salga. */
 	void DropLoot();

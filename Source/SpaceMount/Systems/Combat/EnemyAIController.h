@@ -35,6 +35,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|IA")
 	AActor* GetTarget() const { return Target; }
 
+	/** 0 = no sabe nada, 1 = te ha visto. Util para depurar y para la UI. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|IA|Alerta")
+	float GetSuspicion() const { return NivelSospecha; }
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void OnPossess(APawn* InPawn) override;
@@ -54,6 +58,28 @@ protected:
 	/** Medio cono, en grados: 70 son 140 de campo visual. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|IA|Vista", meta = (ClampMin = "5.0", ClampMax = "180.0"))
 	float VisionAngle = 70.0f;
+
+	/**
+	 * Segundos mirandote para pasar de no saber nada a haberte visto.
+	 *
+	 * Es el tiempo que dura la interrogacion sobre su cabeza, y por tanto la
+	 * ventana en la que todavia puedes apartarte. El ritmo no es plano: se
+	 * llena casi el doble de rapido a bocajarro que en el borde del radio,
+	 * porque un bulto a veinte metros tarda en reconocerse y uno a dos, no.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|IA|Alerta", meta = (ClampMin = "0.05", Units = "Seconds"))
+	float DetectionTime = 1.4f;
+
+	/** Segundos sin verte para vaciar la sospecha del todo y olvidarte. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|IA|Alerta", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float ForgetTime = 4.0f;
+
+	/**
+	 * Cada cuanto se mide. Doce veces por segundo basta para una barra que
+	 * tarda mas de un segundo en llenarse, y es mucho mas barato que un Tick.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|IA|Alerta", meta = (ClampMin = "0.02", Units = "Seconds"))
+	float AwarenessInterval = 0.08f;
 
 	/**
 	 * Lo que tarda en reaccionar desde que te ve. Sin esto el primer disparo
@@ -107,6 +133,16 @@ private:
 	UFUNCTION()
 	void AlPercibir(AActor* Actor, FAIStimulus Stimulus);
 
+	/**
+	 * Llena o vacia la sospecha y decide el estado. Es el unico sitio donde se
+	 * engancha y se suelta el blanco.
+	 */
+	UFUNCTION()
+	void ActualizarSospecha();
+
+	/** Rango, cono y linea de vision. Sin rodeos y sin depender de eventos. */
+	bool PuedeVerA(const AActor* Quien) const;
+
 	/** Fija el blanco, encara y arranca la tanda de disparos. */
 	void Enganchar(AActor* Blanco);
 
@@ -132,6 +168,10 @@ private:
 	UPROPERTY()
 	TObjectPtr<AActor> Target;
 
+	/** 0..1. Lo que lleva visto de ti. */
+	float NivelSospecha = 0.0f;
+
 	FTimerHandle RelojDisparo;
 	FTimerHandle RelojPatrulla;
+	FTimerHandle RelojSospecha;
 };

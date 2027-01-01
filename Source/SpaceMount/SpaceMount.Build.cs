@@ -18,6 +18,8 @@ public class SpaceMount : ModuleRules
 			"NavigationSystem",
 			// El catalogo de items se construye preguntando al registro de assets
 			"AssetRegistry",
+			// UMG: el widget flotante de vida y alerta que cuelga del enemigo
+			"UMG",
 			// Slate: el umbral de arrastre del inventario solo se toca desde aqui
 			"Slate",
 			"SlateCore"

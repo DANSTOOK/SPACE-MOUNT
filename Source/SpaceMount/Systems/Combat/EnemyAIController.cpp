@@ -15,6 +15,7 @@
 #include "Navigation/PathFollowingComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Character.h"
+#include "Kismet/GameplayStatics.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSpaceMountIA, Log, All);
 
@@ -74,6 +75,16 @@ void AEnemyAIController::BeginPlay()
 			Percepcion->OnTargetPerceptionUpdated.AddDynamic(this, &AEnemyAIController::AlPercibir);
 		}
 	}
+
+	// El medidor de sospecha manda a partir de aqui. Va en temporizador y no
+	// en el Tick que este controlador ya tiene porque doce pasadas por segundo
+	// bastan para una barra que tarda mas de un segundo en llenarse, y el Tick
+	// esta reservado para el giro hacia el foco, que si es por fotograma.
+	if (UWorld* const Mundo = GetWorld())
+	{
+		Mundo->GetTimerManager().SetTimer(RelojSospecha, this, &AEnemyAIController::ActualizarSospecha,
+			FMath::Max(AwarenessInterval, 0.02f), /*bLoop=*/true, /*FirstDelay=*/0.15f);
+	}
 }
 
 void AEnemyAIController::OnPossess(APawn* InPawn)
@@ -119,14 +130,131 @@ void AEnemyAIController::AlPercibir(AActor* Actor, FAIStimulus Stimulus)
 		return;
 	}
 
-	if (Stimulus.WasSuccessfullySensed())
+	// OJO: esto YA NO engancha ni suelta, y es deliberado.
+	//
+	// Enganchar aqui era detectarte en el fotograma en que asomabas, sin paso
+	// intermedio: no habia ventana de sospecha ni interrogacion que mostrar,
+	// porque el estimulo de la percepcion es binario. Quien decide ahora es
+	// ActualizarSospecha, que mide rango, cono y linea de vision el mismo y
+	// los convierte en una barra que se llena.
+	//
+	// El componente de percepcion se queda puesto: sus numeros son los mismos
+	// y el dia que haya oido o dano sentido, el sentido nuevo entra aqui.
+	UE_LOG(LogSpaceMountIA, VeryVerbose, TEXT("%s percibe a %s (%s)."),
+		*GetNameSafe(GetPawn()), *GetNameSafe(Actor),
+		Stimulus.WasSuccessfullySensed() ? TEXT("visto") : TEXT("perdido"));
+}
+
+bool AEnemyAIController::PuedeVerA(const AActor* Quien) const
+{
+	const APawn* const Peon = GetPawn();
+	if (Peon == nullptr || Quien == nullptr)
 	{
-		Enganchar(Actor);
+		return false;
 	}
-	else if (Actor == Target)
+
+	// Ya enganchado se usa el radio largo. Si fuera el mismo, un jugador en el
+	// borde entraria y saldria varias veces por segundo.
+	const float Radio = (Target != nullptr) ? LoseSightRadius : SightRadius;
+	const FVector Desde = Peon->GetActorLocation();
+	const FVector Hasta = Quien->GetActorLocation();
+	if (FVector::DistSquared(Desde, Hasta) > FMath::Square(Radio))
+	{
+		return false;
+	}
+
+	// El cono se mide en horizontal: un enemigo no deja de verte porque estes
+	// un metro mas abajo, y medirlo en 3D con el pitch del cuerpo a cero daria
+	// falsos negativos de cerca.
+	const FVector Hacia = (Hasta - Desde).GetSafeNormal2D();
+	const FVector Mirada = Peon->GetActorForwardVector().GetSafeNormal2D();
+	if (Hacia.IsNearlyZero() || Mirada.IsNearlyZero())
+	{
+		return false;
+	}
+	if (FVector::DotProduct(Hacia, Mirada) < FMath::Cos(FMath::DegreesToRadians(VisionAngle)))
+	{
+		return false;
+	}
+
+	return LineOfSightTo(Quien);
+}
+
+void AEnemyAIController::ActualizarSospecha()
+{
+	AEnemyBase* const Enemigo = Cast<AEnemyBase>(GetPawn());
+	UWorld* const Mundo = GetWorld();
+	if (Mundo == nullptr)
+	{
+		return;
+	}
+
+	// Muerto o sin peon: parar el reloj, no dejarlo sonando en vacio.
+	if (Enemigo == nullptr || Enemigo->IsDead())
+	{
+		Mundo->GetTimerManager().ClearTimer(RelojSospecha);
+		return;
+	}
+
+	AActor* Jugador = Target;
+	if (Jugador == nullptr)
+	{
+		Jugador = UGameplayStatics::GetPlayerPawn(this, 0);
+	}
+
+	// Un cadaver no se vigila. Sin esto el enemigo se queda en alerta mirando
+	// al jugador muerto y no vuelve a patrullar.
+	bool bBlancoValido = (Jugador != nullptr);
+	if (bBlancoValido)
+	{
+		if (const UHealthComponent* const Vida = Jugador->FindComponentByClass<UHealthComponent>())
+		{
+			bBlancoValido = !Vida->IsDead();
+		}
+	}
+
+	const float Paso = FMath::Max(AwarenessInterval, 0.02f);
+	const bool bVisible = bBlancoValido && PuedeVerA(Jugador);
+
+	if (bVisible)
+	{
+		// Cerca se reconoce casi al instante; en el borde del radio cuesta.
+		const float Radio = FMath::Max((Target != nullptr) ? LoseSightRadius : SightRadius, 1.0f);
+		const float Distancia = FVector::Dist(Enemigo->GetActorLocation(), Jugador->GetActorLocation());
+		const float Cercania = FMath::Clamp(1.0f - (Distancia / Radio), 0.0f, 1.0f);
+		const float Ritmo = FMath::Lerp(0.55f, 1.9f, Cercania);
+
+		NivelSospecha += (Paso / FMath::Max(DetectionTime, 0.05f)) * Ritmo;
+	}
+	else
+	{
+		NivelSospecha -= Paso / FMath::Max(ForgetTime, 0.1f);
+	}
+
+	NivelSospecha = FMath::Clamp(NivelSospecha, 0.0f, 1.0f);
+
+	EEnemyAwareness Nuevo = EEnemyAwareness::Tranquilo;
+	if (NivelSospecha >= 1.0f)
+	{
+		Nuevo = EEnemyAwareness::Alerta;
+	}
+	else if (NivelSospecha > 0.015f)
+	{
+		Nuevo = EEnemyAwareness::Sospecha;
+	}
+
+	// Enganchar y soltar cuelgan del estado, no del estimulo: asi el disparo
+	// no puede empezar antes de que la interrogacion se haya llenado.
+	if (Nuevo == EEnemyAwareness::Alerta && Target == nullptr && bBlancoValido)
+	{
+		Enganchar(Jugador);
+	}
+	else if (Nuevo != EEnemyAwareness::Alerta && Target != nullptr)
 	{
 		Soltar();
 	}
+
+	Enemigo->SetAwareness(Nuevo, NivelSospecha);
 }
 
 void AEnemyAIController::Enganchar(AActor* Blanco)
@@ -172,6 +300,12 @@ void AEnemyAIController::Enganchar(AActor* Blanco)
 
 void AEnemyAIController::Soltar()
 {
+	// Baja del tope al soltar. Sin esto la sospecha se queda en 1,0 y el
+	// siguiente paso del medidor vuelve a enganchar en el acto: un bucle de
+	// engancha-suelta doce veces por segundo. Queda alta a proposito, para
+	// que volver a verte sea casi inmediato pero no gratis.
+	NivelSospecha = FMath::Min(NivelSospecha, 0.6f);
+
 	Target = nullptr;
 	ClearFocus(EAIFocusPriority::Gameplay);
 
@@ -183,6 +317,14 @@ void AEnemyAIController::Soltar()
 	if (UWorld* const World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(RelojDisparo);
+	}
+
+	if (AEnemyBase* const Enemigo = Cast<AEnemyBase>(GetPawn()))
+	{
+		// Sale de guardia aqui tambien, no solo desde el medidor: Soltar lo
+		// llama ademas Disparar cuando el blanco muere, y por ese camino el
+		// medidor tardaria hasta ForgetTime en bajarlo.
+		Enemigo->SetAwareness(EEnemyAwareness::Sospecha, FMath::Min(NivelSospecha, 0.6f));
 	}
 
 	MirarPorDondeAnda(true);
