@@ -3836,12 +3836,160 @@ juego está parcialmente tapado por los paneles acoplados.
 
 ### Lo que esta tanda deja abierto
 
-- **La pose de guardia del enemigo sigue sin prender.** `ICombatPoseInterface`
-  está compilada y `AEnemyBase` la implementa, pero `ABP_Astronaut` todavía
-  consulta el cast que no funciona. Falta cambiarlo por `(message ...)`.
-- **El inventario no se ha tocado en esta tanda.** Lo de hacer el arrastre más
-  fluido y trabajar los avisos de recoger y de los cofres sigue pendiente.
+- ~~La pose de guardia del enemigo sigue sin prender.~~ **Resuelto**: no era el
+  nodo de la rama sino un cast impuro que cortaba la cadena. Ver «La guardia del
+  enemigo: era un cast impuro».
+- ~~El inventario no se ha tocado en esta tanda.~~ **Hecho**: hover, resalte de
+  destino, fantasma, aviso de recoger con marco e icono y cabeceras nuevas.
 - **Quedan costuras tenues** en algunas juntas del skybox, y el terreno lunar
   se sigue viendo blanco quemado.
 - **El `?` arranca muy apagado** (opacidad 0,35 al principio, por diseño). Si se
   quiere que se lea antes, subir el mínimo de la interpolación.
+
+## El inventario más fluido, los avisos trabajados y la guardia del enemigo
+
+### La casilla ya responde al ratón
+
+Hasta aquí una casilla solo sabía estar marcada o no. El arrastre funcionaba
+pero se sentía ciego: no se veía sobre cuál estabas, ni de cuál salía lo que
+arrastrabas, ni dónde iba a caer.
+
+| Gesto | Antes | Ahora |
+|---|---|---|
+| Ratón encima | nada | la celda crece a **1,06** y el borde se aclara |
+| Arrastre encima de una celda | nada | crece a **1,12** y el borde pasa a **cian claro** |
+| La celda de origen mientras arrastras | igual que siempre | **opacidad 0,34** |
+| El fantasma bajo el ratón | clon a tamaño y opacidad normales | **1,12 de escala, 0,92 de opacidad** |
+
+**El borde lo decide un solo sitio, `PintarBorde`.** Con tres estados sueltos
+—marcada, ratón encima, arrastre encima— pintando cada uno por su cuenta,
+sacar el ratón de una casilla marcada le borraba la marca. La prioridad es
+arrastre > marcada > ratón encima > reposo, y `Rellenar` y `MarcarSeleccion`
+pasan por ahí.
+
+**El resalte se aclara hacia blanco, no se multiplica.** Los colores de familia
+son oscuros a propósito (0,16/0,30/0,46 el recurso); multiplicarlos por 1,45 no
+se nota. Un `LinearColorLerp` hacia blanco al 26% sí.
+
+**Y la opacidad de la casilla de origen hay que devolverla a mano en los dos
+finales posibles.** Fiarse del refresco no vale: soltar una casilla sobre sí
+misma no cambia el inventario, así que no hay `OnInventoryUpdated` ni repintado,
+y la celda se quedaría apagada para siempre. `OnDrop` la devuelve leyendo la
+carga útil, y `OnDragCancelled` devuelve la suya.
+
+### El aviso de recoger: marco, tecla e icono
+
+Era un `TextBlock` suelto con `"[F]   {P}"` escrito dentro. Ahora es un bloque
+compuesto, con el mismo marco de 9 cortes que los paneles del inventario:
+
+```
+PromptPanel (Border, T_UI_Panel en Box)
+└ PromptFila (HorizontalBox)
+  ├ TeclaBorde (Border ámbar) → TeclaText ("F" o "E", fuente 15 negrita)
+  ├ PromptIcono (Image 30×30, teñida por familia)
+  └ PromptNombre (TextBlock 16)
+```
+
+**La tecla sale de `OpensPanel`, no de la clase del objetivo.** Es la misma
+interfaz que ya usaba el personaje para decidir si la E abre algo, así que un
+dron con almacén o una terminal nueva entran por aquí sin tocar nada.
+
+**El icono sale del ítem y se tiñe con el color de su familia**, los mismos
+cinco del borde de la casilla pero en versión clara: sobre un panel oscuro, el
+azul 0,16/0,30/0,46 de la casilla no se vería. Un cofre o un banco no tienen
+ítem y entonces no hay icono que poner, y la fila se encoge sola.
+
+El `PromptText` viejo se queda en el árbol, **colapsado**: reparentar widgets
+arriesga las referencias del grafo por una limpieza que no se ve.
+
+**El aviso se apaga mientras haya un panel abierto.** Se montaba encima de la
+línea de ayuda del cofre, y mirar un cofre que ya tienes abierto no necesita que
+te digan cómo se abre. Al cerrar hace falta `RepintarAviso`, que vuelve a
+preguntar al interactor: `MostrarAviso` solo suena cuando **cambia** el
+objetivo, y cerrar un panel no cambia ninguno, así que sin eso el aviso se
+quedaba apagado hasta mirar a otra cosa y volver.
+
+### Las cabeceras de la mochila y del cofre
+
+Las dos decían lo mismo en una sola línea larga que mezclaba estado y controles.
+Ahora el estado va arriba y los controles en su propia línea debajo de la
+rejilla, y los dos paneles dicen lo mismo en el mismo orden:
+
+| | Antes | Ahora |
+|---|---|---|
+| Mochila | `MOCHILA  Casillas: 8/40  Peso: 31,2 kg  [E] cerrar` | `MOCHILA   8/40 casillas   31,2 kg` + línea de ayuda |
+| Cofre | `Caja de suministros  Peso: 9,5 kg  clic marca · F pasa...` | `Caja de suministros   5/16 casillas   9,5 kg` + línea de ayuda |
+
+El cofre no sabía cuántas casillas tenía ocupadas: `UInventoryComponent` no
+expone un recuento, así que se cuenta en el bucle que ya recorría sus casillas,
+igual que la mochila con `Usadas`.
+
+### El aviso subió de 0,62 a 0,56 de alto, y el motivo es de medición
+
+A 0,62 el aviso cae justo donde la ventana del editor tiene encima el navegador
+de contenido: no salía en **ninguna** captura, y no había forma de juzgarlo. Es
+la misma trampa que escondió el bloque del arma. A 0,56 sigue por debajo de la
+mira y muy por encima de la barra rápida, y además se puede comprobar.
+
+### La guardia del enemigo: era un cast impuro, no el nodo de la rama
+
+Llevaba dos tandas anotado que «el cast a `EnemyBase` no prende desde el DSL».
+La causa real era otra y es más simple:
+
+```
+(bind _equip (cast EquipComponent (GetComponentByClass ...)))   ; IMPURO
+(if (IsValid _equip) ... (else ...rama del enemigo...))
+```
+
+**Un cast impuro tiene pin de fallo, y si nadie lo conecta la cadena de
+ejecución muere ahí.** `ABP_Astronaut` lo comparten el jugador y el enemigo, y
+el enemigo **no lleva `UEquipComponent`**: el cast fallaba y todo lo que venía
+después dejaba de ejecutarse. No es que la rama estuviera mal escrita; es que
+nunca se llegaba a ella.
+
+Lo delató medir las dos cosas a la vez:
+
+| Medido en PIE | Antes | Ahora |
+|---|---|---|
+| `IsWeaponReady` del actor | **true** | true |
+| `bWeaponReady` del AnimBP | **false** | **true** |
+| ¿El AnimBP se actualizaba? | **sí** — `Speed` seguía a la velocidad real, 160 contra 160 | sí |
+
+Que `Speed` siguiera a la velocidad real mientras `bWeaponReady` no se movía es
+lo que descartó «el AnimBP no corre» y dejó solo la explicación de la cadena
+cortada. Los tres casts de `BlueprintUpdateAnimation` van ahora **puros**.
+
+La pregunta en sí va por `ICombatPoseInterface` con `(message ...)`, que es lo
+que el DSL sí sabe llamar; quien no la implemente devuelve `false`.
+
+**`PonerArmaLista` sigue ahí, vacía.** El DSL se niega a borrarla
+(«an animation node can bind a property to a function»). Hay que quitarla a mano
+en el editor.
+
+### Comprobado en PIE
+
+| Caso | Resultado |
+|---|---|
+| Recoger 11 montones con `RecogerDelSuelo` | mochila **8/40**, **31,2 kg** |
+| Aviso mirando un montón | marco, tecla **F**, icono de Helio-3 en azul, «Recoger Helio-3 x8» |
+| Aviso mirando un cofre | tecla **E**, sin icono, «Abrir Caja de suministros» |
+| Cabecera del cofre | «Caja de repuestos  **2/24 casillas**  7,8 kg» |
+| Cabecera de la mochila | «MOCHILA  **8/40 casillas**  31,2 kg» |
+| El aviso con el cofre abierto | **apagado**, ya no pisa la línea de ayuda |
+| Enemigo en alerta | `IsWeaponReady` **true** y `bWeaponReady` **true**, brazo en guardia |
+| Los tres assets tras guardar | `BS_UP_TO_DATE`, sin paquetes sucios |
+
+### Lo que esta tanda deja abierto
+
+- **El hover y el resalte de destino no se han visto con ratón de verdad.** El
+  grafo está escrito y compila, y las casillas siguen siendo `Visible` —la
+  trampa clásica que mata los eventos de ratón—, pero el ratón sintético lo
+  bloqueó el propio usuario estando al teclado. Es lo primero que hay que mirar
+  al jugar.
+- **La papelera no tiene resalte propio al arrastrar encima.** Usa el mismo
+  cian que cualquier destino, cuando lo suyo sería un rojo de aviso.
+- **`PromptText` sigue en el árbol, colapsado y sin usar.**
+- **`SetAwareness(TRANQUILO)` no baja la guardia si el jugador sigue delante**:
+  el temporizador de sospecha a 12 Hz vuelve a subirla al instante. Es correcto,
+  pero conviene saberlo al medir.
+- **No hay panel de detalle del ítem.** El nombre sigue solo en el tooltip.
