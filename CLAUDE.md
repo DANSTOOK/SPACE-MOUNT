@@ -3981,13 +3981,33 @@ en el editor.
 
 ### Lo que esta tanda deja abierto
 
-- **El hover y el resalte de destino no se han visto con ratón de verdad.** El
-  grafo está escrito y compila, y las casillas siguen siendo `Visible` —la
-  trampa clásica que mata los eventos de ratón—, pero el ratón sintético lo
-  bloqueó el propio usuario estando al teclado. Es lo primero que hay que mirar
-  al jugar.
-- **La papelera no tiene resalte propio al arrastrar encima.** Usa el mismo
-  cian que cualquier destino, cuando lo suyo sería un rojo de aviso.
+### La papelera avisa en rojo
+
+El resalte de destino era el mismo cian para todos, y soltar en TIRAR no es
+mover de casilla: saca el objeto al suelo. Ahora `PintarBorde` mira
+`EsDescarte` dentro de la rama del arrastre y pinta **0,95 / 0,27 / 0,22**,
+que es el mismo rojo de su color en reposo subido de tono, así que la casilla
+no cambia de identidad al iluminarse.
+
+### Por qué el ratón real sigue sin probarse
+
+No es que falle: **la sesión es remota**. El clic en segundo plano se rechaza
+con «the user is pressing keys» de forma sostenida, y la captura de pantalla
+completa devuelve **0×0**, que es lo que pasa cuando no hay escritorio local
+que tomar. Con Escritorio remoto o la consola bloqueada no hay forma de
+inyectar ratón: hay que probarlo sentado delante de la máquina.
+
+Lo que sí está comprobado sin ratón: el `UserWidget` de la casilla sigue
+siendo `Visible` —la trampa clásica que mata los eventos de ratón—, los
+cinco manejadores (`OnMouseEnter`, `OnMouseLeave`, `OnDragEnter`,
+`OnDragLeave`, `OnDrop`) existen y compilan, y `PintarBorde` es el único
+sitio que toca el color.
+
+### Lo que esta tanda deja abierto
+
+- **El hover, el resalte de destino y el rojo de la papelera no se han visto
+  con ratón de verdad**, por lo de arriba. Es lo primero que hay que mirar al
+  jugar sentado delante.
 - **`PromptText` sigue en el árbol, colapsado y sin usar.**
 - **`SetAwareness(TRANQUILO)` no baja la guardia si el jugador sigue delante**:
   el temporizador de sospecha a 12 Hz vuelve a subirla al instante. Es correcto,
