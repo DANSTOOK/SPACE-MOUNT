@@ -694,3 +694,20 @@ void UInventoryComponent::ClearMarkedSlot()
 	MarkedSlot = INDEX_NONE;
 	OnInventoryUpdated.Broadcast();
 }
+
+void UInventoryComponent::RestoreSlots(const TArray<FInventorySlot>& NewSlots)
+{
+	// El tamano lo manda la mochila de ahora, no el guardado: si NumSlots
+	// cambiara, una partida vieja no puede dejar el array con otra longitud y
+	// romper a la rejilla, que recorre GetSlots() y pinta una celda por casilla.
+	const int32 Capacidad = Slots.Num();
+	for (int32 i = 0; i < Capacidad; ++i)
+	{
+		Slots[i] = NewSlots.IsValidIndex(i) ? NewSlots[i] : FInventorySlot();
+	}
+
+	// Lo que no quepa se pierde, y es mejor que lo contrario: meterlo donde sea
+	// dejaria la mochila con mas de lo que su capacidad permite.
+	ClearMarkedSlot();
+	OnInventoryUpdated.Broadcast();
+}

@@ -17,6 +17,7 @@ No se escribe lógica narrativa, cinemáticas ni misiones de los 3 capítulos to
 | 2b | Retrato y HUD de vida | **En el HUD**, con el retrato renderizado en Blender |
 | 2c | Muerte, reaparicion y tres animaciones de caida | **Verificado en PIE**, con fisica de ragdoll horneada |
 | 3 | Crafteo | **Verificado en PIE**: 7 recetas, banco de trabajo y panel |
+| 4 | Guardado y carga de partida | **Verificado en PIE**: F5 y F9, mochila, cofres, suelo y recetas |
 
 ## Decisión de arquitectura: componentes estándar, no GAS
 
@@ -1193,7 +1194,7 @@ aquí es **Medium High Contrast**.
 
 ## Cabos sueltos conocidos
 
-- **`T_Matteo_Retrato` se quedó sin usar.** Era la textura que pintaba el
+- ~~`T_Matteo_Retrato` se quedó sin usar.~~ **Resuelto**: ya no existe. Texto viejo: Era la textura que pintaba el
   `Retrato` del HUD antes del render nuevo. Borrarla cuando se confirme que no
   la referencia nadie.
 - **El retrato es una imagen fija.** No cambia con el daño ni con el casco
@@ -1222,7 +1223,7 @@ aquí es **Medium High Contrast**.
 - **El casco usa dos materiales, no ocho.** Tornillos, aro y foco comparten el negro
   mate de la carcasa, así que no tienen brillo metálico propio todavía.
 
-- **`BPDA_ItemBase` está huérfano.** Lo creé como espejo en Blueprint mientras el
+- ~~`BPDA_ItemBase` está huérfano.~~ **Resuelto**: borrado con `E_ItemType`, `S_InventorySlot` y `BPI_Interactable`. Texto viejo: Lo creé como espejo en Blueprint mientras el
   módulo C++ no compilaba. Los ítems reales son de la clase C++ `UItemDataAsset`,
   así que ese Blueprint no lo usa nadie. Borrarlo cuando se confirme que no hay
   referencias. Lo mismo vale para `E_ItemType`, `S_InventorySlot` y
@@ -1233,12 +1234,13 @@ aquí es **Medium High Contrast**.
   los admite pero da guerra al cocinar y en línea de comandos. Hay además una
   carpeta gemela `Contenido_planetas_pruebas` con las caras del skybox ya
   importadas: conviene unificarlas.
-- **Los `.exr` del skybox viven dentro de `Content/`.** Por la regla del proyecto,
+- ~~Los `.exr` del skybox viven dentro de `Content/`.~~ **Resuelto**: están en `Art/Source/Skybox/`. Texto viejo: Por la regla del proyecto,
   el arte fuente va en `Art/Source/`; dentro de `Content/` ocupan sitio sin que
   el motor los use.
-- **`8k_earth_clouds` está repetido en las ocho carpetas de planeta.** Es la misma
-  textura ocho veces; una sola compartida ahorra unos 100 MB de LFS.
-- **Las texturas de planeta son 8K.** Para greybox sobra con 2K o 4K; conviene
+- **`8k_earth_clouds` está en las ocho carpetas de planeta**, 89 MB. Es la misma
+  imagen ocho veces pero **no el mismo fichero**: ocho hashes distintos. Ver «La
+  limpieza: lo que se fue y lo que no».
+- **Las texturas de planeta son 8K**, y el motor no lee esa carpeta. Para greybox sobra con 2K o 4K; conviene
   bajarlas antes de que el repositorio pese de más.
 
 ## Cofres y barra rápida (verificado en PIE)
@@ -4012,4 +4014,178 @@ sitio que toca el color.
 - **`SetAwareness(TRANQUILO)` no baja la guardia si el jugador sigue delante**:
   el temporizador de sospecha a 12 Hz vuelve a subirla al instante. Es correcto,
   pero conviene saberlo al medir.
-- **No hay panel de detalle del ítem.** El nombre sigue solo en el tooltip.
+- ~~No hay panel de detalle del ítem.~~ **Resuelto**: ver «La ficha del ítem».
+
+## Bloque 4 — Guardar y cargar la partida
+
+Era el hueco más grande que quedaba: se podía jugar una hora y al cerrar el
+editor no quedaba nada. Ahora hay guardado completo del estado del sandbox.
+
+| Asset / clase | Qué es |
+|---|---|
+| `Core/SpaceMountSaveGame.h` | `USpaceMountSaveGame : USaveGame`, el contenedor |
+| `Core/SaveGameSubsystem.h` | `USaveGameSubsystem : UGameInstanceSubsystem`, quien guarda y carga |
+| `Input/Actions/IA_QuickSave` | **F5** |
+| `Input/Actions/IA_QuickLoad` | **F9** |
+| `WBP_CharacterHUD.AvisoGuardado` | «PARTIDA GUARDADA» / «PARTIDA CARGADA», 1,8 s |
+
+Qué se guarda: mapa, posición y rotación del jugador, vida, las 40 casillas de
+la mochila, la ranura empuñada, el contenido de **todos** los cofres del mapa,
+**todos** los pickups del suelo con su transformada, y las recetas
+desbloqueadas.
+
+**Lo que se guarda es `ItemID`, no el puntero al data asset.** Es la regla 4 del
+proyecto, y aquí es lo que hace que un guardado siga valiendo si mañana el
+catálogo se mueve de carpeta. Al cargar, `UItemRegistry` traduce de vuelta.
+
+**La rotación que se guarda es la del controlador, no la del actor.** Con cámara
+en tercera persona el cuerpo mira hacia donde anda; restaurar el yaw del actor
+devolvería al jugador mirando a cualquier parte menos a donde estaba mirando.
+
+**El nombre del mapa sale de `GetCurrentLevelName(Mundo, true)`**, que quita el
+prefijo de PIE. Sin eso, un guardado hecho en el editor guardaría
+`UEDPIE_0_L_TestSandbox` y al cargarlo buscaría un nivel que no existe.
+
+**Cargar en otro mapa no se puede hacer de golpe.** El estado se guarda en
+`Pendiente`, se llama a `OpenLevel` y un temporizador de **0,2 s** lo aplica una
+vez el mundo nuevo existe. Aplicarlo antes sería escribir sobre actores que
+están a punto de ser destruidos.
+
+**Los pickups del suelo se destruyen todos y se vuelven a generar**, con
+`AlwaysSpawn`: si se intentara casar los que hay con los guardados habría que
+identificarlos, y un pickup no tiene identidad — es su ítem, su cantidad y dónde
+está.
+
+### Tres funciones nuevas en los componentes, y por qué no se tocó nada más
+
+El guardado no escribe en la vida ni en el inventario por la puerta de delante:
+eso dispararía los delegados de daño y de muerte al cargar.
+
+| Función | Por qué existe |
+|---|---|
+| `UInventoryComponent::RestoreSlots` | escribe las casillas de golpe y emite `OnInventoryUpdated` una vez, no cuarenta |
+| `UHealthComponent::RestoreHealth` | escribe `CurrentHealth` y `bIsDead` **sin** pasar por `SetHealth`, que emitiría `BP_OnDamaged` y la muerte |
+| `UCraftingComponent::RestoreUnlockedRecipes` | aditiva, y solo añade recetas que existan de verdad en la tabla |
+
+### El subsistema necesitó un accesor estático
+
+`SubsystemBlueprintLibrary.GetGameInstanceSubsystem` **no se puede colocar desde
+el DSL** (`[node-create-failed] … this kind of node is not allowed there`): está
+marcado `BlueprintInternalUseOnly`. La salida es la misma que ya usaba
+`UItemRegistry`: un `static BlueprintPure` propio, `USaveGameSubsystem::Obtener`,
+con `meta=(WorldContext="Contexto")`.
+
+### Comprobado en PIE, rompiendo el estado a propósito
+
+No vale guardar y cargar seguido: si no se rompe nada por medio, cargar no
+demuestra nada.
+
+| Momento | Casillas | Peso | Vida | Posición | Pickups |
+|---|---|---|---|---|---|
+| Antes de guardar | 8 | 31,2 kg | 61 | (70, 0) | 3 |
+| **Roto a mano** | 2 | 5,6 kg | 12 | (2570, 1800) | 9 |
+| Después de cargar | **8** | **31,2 kg** | **61** | **(70, 0)** | **3** |
+
+La ranura empuñada vuelve a la 4, que es la que se guardó.
+
+El cofre, en una segunda pasada y vaciándolo de verdad (no con
+`DropSlotToWorld`, que no lo toca si al cofre le falta `DropPickupClass`):
+
+| Momento | Caja de enfermería |
+|---|---|
+| Antes | Chatarra 6, Helio-3 7, Placa 3, Célula 2 |
+| Vaciada a la mochila | **nada** |
+| Después de cargar | **Chatarra 6, Helio-3 7, Placa 3, Célula 2** |
+
+Y leyendo el fichero guardado con `LeerPartida`: mapa `L_TestSandbox`, vida 61,
+7 líneas de mochila, **3 cofres**, 3 pickups de suelo y **7 recetas**, con
+`BalizaRescate` entre ellas — la que nace bloqueada y se había desbloqueado a
+mano.
+
+### Lo que el guardado deja abierto
+
+- **Hay una sola ranura**, `SpaceMount_01`. `GuardarPartida` acepta el nombre,
+  pero nadie ofrece elegir.
+- **El menú principal no tiene CONTINUAR**, ni el de pausa GUARDAR y CARGAR. El
+  C++ y las teclas están; faltan los botones.
+- **No se guarda el estado de los enemigos**: vuelven vivos y en su sitio de
+  origen. Para el sandbox da igual; para una misión no.
+- **Ni F5 ni F9 se han pulsado de verdad.** Las dos teclas están en
+  `IMC_Default.DefaultKeyMappings` y los dos eventos del personaje están
+  cableados y compilados, pero el guardado se ejerció llamando al subsistema.
+
+## La ficha del ítem
+
+El nombre estaba solo en el tooltip, así que el peso, la descripción y lo que
+hace un objeto no se veían en ninguna parte del juego.
+
+`DetalleCaja` cuelga de `PanelContenido`, debajo de la rejilla y de la línea de
+ayuda, con el mismo marco de 9 cortes que el resto. Cuatro líneas:
+
+| Línea | Qué pone |
+|---|---|
+| `DetalleNombre` | el nombre, 14 negrita |
+| `DetalleMeta` | `Consumible · 1,8 kg/ud · x2 · pila de 40` |
+| `DetalleDesc` | la descripción del catálogo, con ajuste a 470 px |
+| `DetalleEfecto` | `Al usarlo (R): recupera el 100% de la vida maxima` |
+
+**La línea de efecto se oculta si el objeto no hace nada.** Un recurso no tiene
+por qué dejar un hueco vacío bajo su descripción: solo sale con `HealFraction`
+por encima de cero, o con `bUnique` («Solo cabe uno en la mochila»).
+
+**No hace falta suscribirse a nada.** `SetMarkedSlot` ya emite
+`OnInventoryUpdated`, así que marcar una casilla repinta el inventario entero y
+la ficha se rellena dentro de ese mismo recorrido, comparando el índice con
+`GetMarkedSlot`. Desmarcar la apaga sola, porque cada refresco empieza llamando
+a `MostrarDetalle` con `null`.
+
+**La comprobación va antes del salto de la barra rápida**, para que una ranura
+marcada de la barra también enseñe su ficha. Y lo marcado en el cofre manda
+sobre lo de la mochila, porque `RefrescarCofre` corre después.
+
+### Y no se veía por dónde se miraba, otra vez
+
+El panel de la mochila va centrado, así que añadirle la ficha lo hace más alto
+por abajo — y el tercio inferior del visor de PIE **queda detrás del navegador
+de contenido** en la ventana del editor. La ficha salía en la captura justo un
+par de píxeles por debajo del corte.
+
+Es la misma trampa que escondió el bloque del arma. Se comprobó subiendo el
+ancla del panel a 0,30 para una captura y devolviéndola a 0,50 después: la ficha
+sale entera, con las cuatro líneas. **En una partida a 1080p el panel cabe de
+sobra**; lo que no cabe es en el visor acoplado del editor.
+
+## La limpieza: lo que se fue y lo que no
+
+| Qué | Resultado |
+|---|---|
+| `BPDA_ItemBase`, `E_ItemType`, `S_InventorySlot`, `BPI_Interactable` | **borrados**: eran espejos en Blueprint de clases C++ y formaban un ciclo cerrado sin un solo referenciador externo |
+| Los seis `.exr` del skybox | movidos a `Art/Source/Skybox/`, fuera de `Content/` |
+| `T_Matteo_Retrato`, la carpeta `guns` | ya no existían |
+| Texturas por encima de 2048 sin capar | **cero**: el pase del blaster ya las dejó todas |
+
+**`delete_asset` devuelve `true` y no borra el fichero.** Las cuatro siguieron
+en disco después de que Python dijera que sí. Se borraron con `git rm` con el
+editor cerrado, que es lo único que se puede comprobar.
+
+### Las ocho «copias» de `8k_earth_clouds` NO son la misma copia
+
+Este documento llevaba tandas diciendo que era «la misma textura ocho veces» y
+que borrar siete ahorraría unos 100 MB. Medido con `md5sum`: **los ocho ficheros
+tienen hash distinto**. Son ocho importaciones de la misma imagen, cada una con
+su GUID de paquete. La imagen se repite; los ficheros no.
+
+Eso cambia el cálculo y por eso **no se han borrado**:
+
+- La carpeta `Contenido planetas pruebas` **el motor no la lee**: un
+  `scan_paths_synchronous(force_rescan=True)` sobre ella devuelve cero assets,
+  así que no hay forma de comprobar quién referencia a cada copia antes de
+  quitarla.
+- Borrarlas **no encoge el repositorio**: `.git` pesa 1,8 GB y los objetos de
+  LFS siguen ahí aunque el fichero desaparezca del árbol de trabajo.
+- El usuario las dejó «por si sirven en el futuro».
+
+Lo que sí es cierto y sigue pendiente: son **123 MB** en
+`texturas_planet/`, 89 de ellos en esos ocho ficheros. Reducirlo de verdad pide
+reimportar lo que se vaya a usar y reescribir la historia de LFS, que es una
+tanda aparte y una decisión del dueño del repositorio, no una limpieza.

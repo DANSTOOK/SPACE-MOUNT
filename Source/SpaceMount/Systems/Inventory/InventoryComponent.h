@@ -111,6 +111,20 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventory")
 	const TArray<FInventorySlot>& GetSlots() const { return Slots; }
 
+	/**
+	 * Escribe el contenido entero de golpe, casilla por casilla.
+	 *
+	 * Existe para cargar una partida y NO para jugar: el camino normal es
+	 * AddItem, que respeta el apilado y bUnique. Aqui el reparto ya venia
+	 * decidido de la partida guardada, y reconstruirlo con AddItem recolocaria
+	 * las pilas en otras casillas.
+	 *
+	 * No cambia el numero de casillas: recorta o rellena con vacias hasta
+	 * NumSlots, para que un guardado viejo con otra capacidad no rompa nada.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Inventory")
+	void RestoreSlots(const TArray<FInventorySlot>& NewSlots);
+
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventory")
 	int32 GetNumSlots() const { return Slots.Num(); }
 

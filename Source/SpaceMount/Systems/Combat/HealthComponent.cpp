@@ -381,3 +381,14 @@ void UHealthComponent::HacerAlcanzable(AActor* Duenyo)
 		Raiz->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 	}
 }
+
+void UHealthComponent::RestoreHealth(float NewHealth)
+{
+	CurrentHealth = FMath::Clamp(NewHealth, 0.0f, MaxHealth);
+	bIsDead = CurrentHealth <= 0.0f;
+
+	// Se escribe el miembro directamente en vez de pasar por SetHealth porque
+	// ese camino es el del danyo: dispara OnDamaged, el hitmarker y la muerte.
+	// Cargar con 37 de vida no es haber recibido 63 de golpe.
+	OnHealthChanged.Broadcast(CurrentHealth, MaxHealth, 0.0f, nullptr);
+}

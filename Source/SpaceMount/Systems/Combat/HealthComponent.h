@@ -118,6 +118,16 @@ public:
 	void ResetHealth();
 
 	/**
+	 * Fija la vida a un valor concreto, para cargar una partida.
+	 *
+	 * No pasa por el sistema de danyo a proposito: cargar con 37 de vida no es
+	 * recibir 63 de danyo, y hacerlo asi dispararia OnDamaged, el hitmarker y
+	 * hasta la muerte si el guardado fuera de 0.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Vida")
+	void RestoreHealth(float NewHealth);
+
+	/**
 	 * Ignora todo el danyo durante unos segundos.
 	 *
 	 * Existe por la reaparicion: el jugador vuelve al PlayerStart y los

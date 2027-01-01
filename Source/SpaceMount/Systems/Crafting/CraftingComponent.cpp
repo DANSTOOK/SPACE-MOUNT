@@ -295,3 +295,16 @@ TArray<FCraftingRecipeView> UCraftingComponent::GetRecipeViews(FName StationID, 
 }
 
 #undef LOCTEXT_NAMESPACE
+
+void UCraftingComponent::RestoreUnlockedRecipes(const TArray<FName>& Recetas)
+{
+	// No se limpia el conjunto: BeginPlay ya metio las de bUnlockedByDefault y
+	// esas son del catalogo, no de la partida. El guardado solo suma.
+	for (const FName& Receta : Recetas)
+	{
+		if (BuscarReceta(Receta) != nullptr)
+		{
+			UnlockedRecipes.Add(Receta);
+		}
+	}
+}

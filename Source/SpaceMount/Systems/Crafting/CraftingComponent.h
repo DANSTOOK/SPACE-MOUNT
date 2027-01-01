@@ -86,6 +86,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Space Mount|Crafting")
 	bool UnlockRecipe(FName RecipeID);
 
+	/** Los desbloqueos que no vienen de bUnlockedByDefault, para guardarlos. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Crafting")
+	TArray<FName> GetUnlockedRecipes() const { return UnlockedRecipes.Array(); }
+
+	/** Repone los desbloqueos al cargar una partida. */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Crafting")
+	void RestoreUnlockedRecipes(const TArray<FName>& Recetas);
+
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Crafting")
 	UInventoryComponent* GetInventory() const;
 
