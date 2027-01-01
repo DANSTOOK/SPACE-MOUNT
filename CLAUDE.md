@@ -11,7 +11,7 @@ No se escribe lógica narrativa, cinemáticas ni misiones de los 3 capítulos to
 | Bloque | Sistema | Estado |
 |---|---|---|
 | 1 | Inventario y loot | **Verificado en PIE, incluidos los casos limite** |
-| 1b | Gravedad por cuerpo celeste | C++ **compilado**; falta crear `DA_Luna` y enchufarlo al GameMode |
+| 1b | Gravedad por cuerpo celeste | **Verificado en PIE**: sale de `DA_Luna`, no del mapa |
 | 1c | Cofres y barra rápida de 9 ranuras | **Verificado en PIE**, teclas 1-9 y rueda incluidas |
 | 2 | Armas láser y daño | **Verificado en PIE**: disparo, enemigos, botín, desenfundar; ver más abajo |
 | 2b | Retrato y HUD de vida | **En el HUD**, con el retrato renderizado en Blender |
@@ -321,12 +321,10 @@ jetpack no tiene de dónde leerla.
   ya sube mucho más; cada cuerpo necesita su ajuste de tacto para seguir siendo
   jugable.
 
-**Estado provisional (greybox).** `L_TestSandbox` lleva la gravedad lunar
-escrita a mano en su `WorldSettings` (`GlobalGravityZ = -162`) y el salto
-ajustado en el CDO del personaje, porque el C++ de arriba todavía no está
-compilado. En cuanto lo esté, ese valor suelto se borra y el nivel pasa a
-leerlo del `DA_Luna` a través del GameMode. No añadir más mapas con la
-gravedad a mano.
+**Ya no es provisional.** `L_TestSandbox` tenía `GlobalGravityZ = -162`
+escrito a mano; ahora su `WorldSettings` no declara gravedad ninguna
+(`bGlobalGravitySet` en falso) y el valor lo escribe el GameMode al arrancar,
+leyéndolo de `DA_Luna`. No añadir mapas con la gravedad a mano.
 
 | Cuerpo | m/s² | Fracción de g | Capítulo |
 |---|---|---|---|
@@ -1229,9 +1227,8 @@ aquí es **Medium High Contrast**.
   así que ese Blueprint no lo usa nadie. Borrarlo cuando se confirme que no hay
   referencias. Lo mismo vale para `E_ItemType`, `S_InventorySlot` y
   `BPI_Interactable`, espejos de la misma época.
-- **`L_TestSandbox` sigue con `GlobalGravityZ = -162` escrito a mano.** Ya no hace
-  falta: `UCelestialBodyDataAsset` y `ASpaceMountGameModeBase` están compilados.
-  Falta crear `DA_Luna`, ponerlo en el GameMode y borrar ese valor suelto.
+- ~~`L_TestSandbox` sigue con `GlobalGravityZ = -162` escrito a mano.~~
+  **Resuelto.** Ver «La gravedad ya sale del cuerpo celeste».
 - **La carpeta `Contenido planetas pruebas` lleva espacios en el nombre.** Unreal
   los admite pero da guerra al cocinar y en línea de comandos. Hay además una
   carpeta gemela `Contenido_planetas_pruebas` con las caras del skybox ya
@@ -3579,3 +3576,82 @@ ese margen siguen bajándote de 100 a 0 en unos 20 segundos.
 - **Medir al jugador sin mirar si está muerto no dice nada.** La primera lectura
   dio `AddMovementInput` → 0 cm y parecía que el movimiento estaba roto: estaba
   muerto, con `MOVE_NONE`. Antes de culpar al input, comprobar `IsDead`.
+
+## La gravedad ya sale del cuerpo celeste
+
+El Bloque 1b llevaba tandas anotado como «falta crear `DA_Luna` y enchufarlo al
+GameMode». Al ir a hacerlo apareció que el cabo suelto era **más grande de lo que
+decía la nota**: no es que faltara el asset, es que **no había dónde ponerlo**.
+
+`GlobalDefaultGameMode` es `BP_ThirdPersonGameMode`, y ese Blueprint heredaba de
+`AGameModeBase` **a secas**. `ASpaceMountGameModeBase` estaba compilado desde
+hacía tandas y **no lo usaba nadie**: la propiedad `CelestialBody` no existía en
+ningún GameMode del proyecto, así que la regla 5 no se podía cumplir aunque se
+creara el asset.
+
+### Reparentar, no crear un GameMode nuevo
+
+`BP_ThirdPersonGameMode` pasa a heredar de `ASpaceMountGameModeBase`. Se eligió
+reparentar y no hacer un `BP_SpaceMountGameMode` porque ese Blueprint es el que
+apuntan el `.ini` y los mapas, y lleva puestos el peón, el controlador y el HUD;
+uno nuevo obligaría a reapuntarlo todo para no ganar nada.
+
+Es seguro porque **las dos clases tienen el mismo padre**, `AGameModeBase`.
+Comprobado antes y después:
+
+| | Antes | Después |
+|---|---|---|
+| Padre | `Engine.GameModeBase` | **`SpaceMount.SpaceMountGameModeBase`** |
+| `DefaultPawnClass` | `BP_ThirdPersonCharacter_C` | igual |
+| `PlayerControllerClass` | `BP_ThirdPersonPlayerController_C` | igual |
+| `HUDClass` | `HUD` | igual |
+
+**`Blueprint` no expone `parent_class` desde Python**; se reparenta con
+`BlueprintEditorLibrary.reparent_blueprint(bp, clase)`, y
+`can_reparent_blueprint` **exige la clase nueva como segundo argumento**, no
+vale con el Blueprint solo.
+
+### `DA_Luna` lleva los números que ya estaban ajustados
+
+El asset no es una ocasión para retocar el tacto: copia lo que había en el CDO
+del personaje, para que enchufarlo no cambie nada y el cambio se pueda juzgar
+por sí mismo.
+
+| Campo | Valor | De dónde sale |
+|---|---|---|
+| `BodyID` | `Moon` | clave canónica, como `ItemID` |
+| Gravedad | **1,62 m/s²** | la ficha real; da −162 cm/s² exactos |
+| `JumpZVelocity` | **175** | el que tenía `BP_ThirdPersonCharacter` |
+| `AirControl` | **0,15** | el mismo |
+| Frenado en caída / velocidad límite | 0 / 0 | en vacío nada te frena |
+
+`L_TestSandbox` pasa a tener `bGlobalGravitySet` en **falso**: el mapa ya no
+declara gravedad ninguna y la escribe el GameMode en `BeginPlay`.
+
+### Comprobado en PIE
+
+| Caso | Resultado |
+|---|---|
+| El GameMode en partida | `BP_ThirdPersonGameMode_C`, y **es** un `SpaceMountGameModeBase` |
+| Cuerpo leído | **`DA_Luna`**, 1,62 m/s² |
+| Gravedad del mundo | **−162**, puesta por el GameMode y no por el mapa |
+| Peón | salto 175, control aéreo 0,15, `GravityScale` **1,0** |
+| Altura del salto medida | **94,5 cm** |
+| La misma por teoría, `v²/2g` | **94,5 cm** |
+| Ese impulso en la Tierra | 15,6 cm |
+
+Que lo medido y la teoría coincidan **al decimal** es la prueba de que la
+gravedad es la del asset y de que nadie la está multiplicando por otro lado:
+era justo el riesgo de tocar `GravityScale` a la vez, que la regla prohíbe.
+
+### Lo que esto deja abierto
+
+- **Solo existe `DA_Luna`.** Marte (3,72), Fobos (0,0057) y la Tierra (9,81) son
+  un asset cada uno con los mismos cinco campos, pero su salto y su control
+  aéreo hay que ajustarlos jugando, no derivarlos.
+- **`BP_Astronaut` sigue con salto 420 y control aéreo 0,05** en su CDO, que no
+  coincide con el jugable. Ya no importa para la gravedad —el GameMode le
+  aplicaría el perfil al poseerlo—, pero si alguien lo usa fuera del GameMode
+  saltará distinto.
+- **Nadie lee la gravedad todavía salvo el movimiento.** `GetGravityInEarthG`
+  está para el jetpack y la UI y no lo llama nadie.
