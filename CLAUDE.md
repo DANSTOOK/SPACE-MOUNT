@@ -4106,8 +4106,8 @@ mano.
 
 - **Hay una sola ranura**, `SpaceMount_01`. `GuardarPartida` acepta el nombre,
   pero nadie ofrece elegir.
-- **El menú principal no tiene CONTINUAR**, ni el de pausa GUARDAR y CARGAR. El
-  C++ y las teclas están; faltan los botones.
+- ~~El menú principal no tiene CONTINUAR, ni el de pausa GUARDAR y CARGAR.~~
+  **Resuelto**: ver «Los botones: CONTINUAR en el menú y GUARDAR/CARGAR en la pausa».
 - **No se guarda el estado de los enemigos**: vuelven vivos y en su sitio de
   origen. Para el sandbox da igual; para una misión no.
 - **Ni F5 ni F9 se han pulsado de verdad.** Las dos teclas están en
@@ -4189,3 +4189,71 @@ Lo que sí es cierto y sigue pendiente: son **123 MB** en
 `texturas_planet/`, 89 de ellos en esos ocho ficheros. Reducirlo de verdad pide
 reimportar lo que se vaya a usar y reescribir la historia de LFS, que es una
 tanda aparte y una decisión del dueño del repositorio, no una limpieza.
+
+## Los botones: CONTINUAR en el menú y GUARDAR/CARGAR en la pausa
+
+El bloque 4 dejó el guardado funcionando pero solo alcanzable con F5 y F9.
+Ahora está donde lo busca cualquiera.
+
+| Menú | Botones nuevos |
+|---|---|
+| `WBP_MainMenu` | **CONTINUAR**, el primero de la botonera |
+| `WBP_PauseMenu` | **GUARDAR** y **CARGAR**, justo tras REANUDAR, más `AvisoPausa` |
+
+**Un botón que no sirve no se pinta.** `CONTINUAR` y `CARGAR` salen `Collapsed`
+si `HayPartida` es falso, no deshabilitados. En una partida recién empezada un
+botón apagado es ruido; y el `Construct` es el sitio correcto para decidirlo
+porque los dos menús se crean cada vez que se abren.
+
+**El aviso de la pausa no reutiliza el del HUD, y tiene que ser así.**
+`AvisoGuardado` se borra con un `Delay` de 1,8 s, y **con el juego pausado un
+`Delay` no corre**: el cartel se quedaría puesto para siempre. `AvisoPausa` se
+escribe al pulsar y se va solo cuando el menú se cierra, que es lo que dura.
+
+**CARGAR despausa antes de cargar.** Si el guardado es de otro mapa, aplicarlo
+va por un temporizador de 0,2 s tras `OpenLevel`, y un temporizador no corre con
+el juego pausado: el mapa se abriría y el estado no se aplicaría nunca.
+
+### Comprobado en PIE
+
+El camino de CONTINUAR se ejerció entero desde `L_MainMenu`, que es justo el
+caso que F5 y F9 nunca tocan: cargar **desde otro mapa**.
+
+| Caso | Resultado |
+|---|---|
+| Menú principal con partida | **CONTINUAR** arriba, con el marco del proyecto |
+| Menú principal sin partida | **no está**; JUGAR, OPCIONES y SALIR sin moverse |
+| Pausa con partida | PAUSA / REANUDAR / **GUARDAR** / **CARGAR** / … |
+| Cargar desde `L_MainMenu` | abre `L_TestSandbox` y deja **4 casillas, 16,9 kg, vida 94, (250, 110)** |
+| Lo que decía el fichero | mapa `L_TestSandbox`, vida 94, 4 líneas de mochila |
+
+### Tres rarezas de Python que costaron una ronda cada una
+
+- **La propiedad de estilo de un `Button` es `widget_style`**, no `style`. Con
+  `style` salta una excepción que aborta el script a medias: el botón queda
+  creado y sin estilo.
+- **`is_variable` no se puede escribir**, y `bIsVariable` tampoco se puede leer
+  («is protected»). Se toca con
+  `toggle_widget_as_variable(widget_blueprint=, widget=, is_variable=)`, con los
+  **tres** argumentos.
+- **Un `Button` creado por script nace como variable; un `TextBlock` no.** Por
+  eso el DSL aceptaba `self.BtnCargar` y rechazaba `self.AvisoPausa` con
+  «names no function».
+
+### Cómo se abrió el menú de pausa sin tocar el teclado
+
+Los eventos de Enhanced Input existen en la clase generada como funciones con
+nombre largo: el de Escape es
+`inp_act_evt_ia_pause_k2_node_enhanced_input_action_event_2`, y acepta
+`(InputActionValue(), 0.0, 0.0, IA_Pause)`. Llamarla abre el menú de verdad,
+pausa incluida. Es la vía más cercana al teclado que se puede alcanzar desde
+Python, ya que el `LocalPlayer` no está expuesto.
+
+### Lo que esto deja abierto
+
+- **Ningún botón se ha pulsado con el ratón**: la sesión es remota y no hay
+  escritorio local donde inyectar clics. Los grafos están releídos del asset y
+  el camino de CONTINUAR se ejerció llamando al subsistema.
+- **La pausa sin partida no se capturó aparte.** Es la misma comprobación
+  `HayPartida` que el menú principal, que sí se vio en los dos estados.
+- **Sigue habiendo una sola ranura.** Los botones no ofrecen elegir.
