@@ -80,6 +80,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Equipo")
 	bool IsDrawn() const { return bDrawn; }
 
+	/**
+	 * Que pose de guardia toca, como entero, para el BlendPosesByInt del
+	 * AnimBP. Sin arma devuelve 0, que es la de pistola: un valor fuera de
+	 * rango en ese nodo deja al personaje en pose de reposo sin avisar.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Equipo")
+	int32 GetGripPoseIndex() const;
+
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Equipo")
 	UItemDataAsset* GetEquippedItem() const { return EquippedItem; }
 

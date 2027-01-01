@@ -4489,3 +4489,119 @@ relleno de la escena tiene el color del cielo que se ve.
   alguna `LootTable`.
 - **El terreno sigue blanco quemado.** La luz direccional está a 7,0 sobre un
   material claro; no es del cielo nuevo.
+
+## Cada arma se sostiene distinto: cuatro guardias, no una
+
+El bloque 5 dejó cuatro armas compartiendo **una sola pose de guardia**, la del
+blaster. Un fusil de 75 cm sostenido como una pistola deja la culata flotando y
+la mano izquierda sin tocar el guardamanos.
+
+### El agarre ya estaba bien: se midió antes de tocarlo
+
+Lo primero fue comprobar si la traslación estimada `(−3, 0, 0)` de las tres
+armas nuevas era mala. No lo era. Medido en PIE en espacio del hueso `hand_r`,
+donde **+X es hacia abajo (la culata), −Y el cañón y Z la anchura**:
+
+| Arma | Culata bajo la muñeca | Cañón fuera del frente |
+|---|---|---|
+| Pottercrull | **+9,4 cm** | 0,8° |
+| Carabina Krahe | **+10,1 cm** | 2,9° |
+| Avispa MK-II | **+8,8 cm** | 0,7° |
+| Disgregador | **+10,7 cm** | 3,5° |
+
+Las tres caen en la misma banda que el blaster, cuyos 9,37 cm están medidos y
+documentados. **El agarre no era el problema; la pose sí.**
+
+### Tres poses nuevas, resueltas como las anteriores
+
+`A_Astronaut_AimRifle`, `_AimSMG` y `_AimHeavy` (24 fotogramas) se generan en
+`Art/Scripts/poses_guardia.py` con el mismo método que el desenfunde: se fijan
+**posiciones de muñeca**, no ángulos, y un descenso por coordenadas busca los
+ángulos de clavícula, hombro y codo que las alcanzan.
+
+| Pose | Error de muñeca der / izq | Manos separadas | Cañón fuera del frente |
+|---|---|---|---|
+| `A_AimRifle` | 0,45 / 0,33 mm | **17,0 cm** | **0,0°** |
+| `A_AimSMG` | 0,36 / 0,41 mm | **19,2 cm** | **0,0°** |
+| `A_AimHeavy` | 0,24 / 0,37 mm | **23,4 cm** | **0,0°** |
+
+Tres cosas que se heredan del trabajo anterior y conviene no volver a deducir:
+
+- **La mano izquierda se resuelve en espacio de `hand_r`, fotograma a
+  fotograma.** Por eso la separación entre manos es **idéntica en los cinco
+  fotogramas medidos** de cada pose: las dos manos no pueden separarse pase lo
+  que pase con la respiración.
+- **La matriz de `hand_r` se clava a mano** (X = (0,0,−1), Y = (0,−1,0),
+  Z = (−1,0,0)), que es lo que deja el cañón a 0,0° del frente. El solver sólo
+  persigue *dónde* cae la muñeca; su orientación quedaría en lo que saliera.
+- **La respiración es un seno sobre 24 fotogramas**, así que cierra por
+  construcción. Mueve la muñeca entre 12,5 y 24,9 mm según la pose.
+
+**Recortar lo inalcanzable no basta: hay que fijar la extensión.** La primera
+tanda dejó los tres apoyos izquierdos al **95 %** del brazo, que es un brazo
+tieso, porque el recorte sólo actúa cuando el objetivo se pasa. Ahora `acercar`
+coloca el objetivo a una extensión **dada** conservando su dirección: la
+dirección lleva la intención (dónde cae la mano sobre el arma) y la distancia
+la pone la anatomía. Quedan en 0,86 / 0,80 / 0,84.
+
+### Quién elige la pose
+
+| Pieza | Qué hace |
+|---|---|
+| `EWeaponGrip` | enum en `WeaponBase.h`: Pistola, Fusil, Subfusil, Pesada |
+| `AWeaponBase::GripPose` | `EditDefaultsOnly`; cada Blueprint de arma dice de qué familia es |
+| `UEquipComponent::GetGripPoseIndex()` | devuelve el entero, **0 sin arma** |
+| `ABP_Astronaut.PoseArma` | entero escrito en `BlueprintUpdateAnimation` |
+| `BlendListByInt` en el `AnimGraph` | cuatro `SequencePlayer`, mezcla de 0,2 s |
+
+**Es un enum y no el nombre de una animación**: el arma dice qué clase de arma
+es y el AnimBP decide qué clip le toca. Y el índice sale del **componente**, no
+de un cast al arma, para que el AnimBP no tenga que conocer `AWeaponBase`.
+
+**`BlendListByInt` y no cuatro estados.** Con estados, cambiar de arma es un
+salto de clip; aquí las poses se mezclan. Un índice fuera de rango deja al
+personaje en pose de reposo **sin avisar**, que es por lo que el enemigo —que
+no lleva `UEquipComponent`— se fija explícitamente en 0.
+
+### Comprobado en PIE
+
+La prueba que vale es la separación entre manos: si el clip no hubiera
+cambiado, sería la misma en las cuatro. Coincide **al decímetro de milímetro**
+con lo medido en Blender:
+
+| Arma | `PoseArma` | Manos en PIE | En Blender | Brazo de cámara | FOV |
+|---|---|---|---|---|---|
+| Pottercrull | **0** | 14,1 cm | 14,12 | 230 | 68 |
+| Carabina Krahe | **1** | **17,0 cm** | 17,0 | **185** | **50** |
+| Avispa MK-II | **2** | **19,3 cm** | 19,2 | 260 | 74 |
+| Disgregador | **3** | **23,4 cm** | 23,4 | 300 | 80 |
+
+La carabina subió de 170 a **185** de brazo: el `SpringArm` lo acorta además
+por colisión —medido, 134 cm reales con el brazo pedido en 185—, y a 170 con
+algo cerca la cámara se metía demasiado dentro del personaje.
+
+### El `shot` de Unreal no sirvió para juzgar estas poses
+
+Tres capturas seguidas salieron inservibles: una del visor del editor mirando
+al cielo, otra de la zona de pickups sin el personaje en cuadro, y una tercera
+con el personaje a seis metros. `set_level_viewport_camera_info` se escribe y
+se relee correctamente, y aun así `shot` no captura desde ahí con PIE en marcha.
+
+La revisión se hizo **en Blender**, con la cámara puesta por código y el arma
+colocada en el hueso con la rotación de agarre medida
+(`scratchpad/render_poses.py`). Es el mismo criterio que ya estaba escrito para
+las muertes: **una pose se revisa desde donde se controla la cámara**, y en
+Unreal los números; en Blender, la imagen.
+
+### Lo que esto deja abierto
+
+- **El cañón de la carabina y el disgregador cae 2,9° y 3,5°** respecto al
+  frente, contra 0,8° del blaster. Es del modelo, no de la pose: su eje largo
+  no está perfectamente alineado en el `.blend`.
+- **La mano izquierda sigue abierta.** El rig tiene un nudillo por dedo, así
+  que el apoyo no cierra sobre el guardamanos. Es la misma limitación que ya
+  estaba anotada para la derecha.
+- **`A_Draw` y `A_Holster` siguen siendo los de pistola.** Desenfundar una
+  carabina hace el gesto del blaster y acaba mezclando a la guardia de fusil.
+- **Nadie lo ha jugado con ratón y teclado.** La sesión es remota: el clic en
+  segundo plano se rechaza y la captura de pantalla completa devuelve 0×0.

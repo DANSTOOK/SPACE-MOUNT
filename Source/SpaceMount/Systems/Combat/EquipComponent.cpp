@@ -296,6 +296,11 @@ void UEquipComponent::Holster()
 	}
 }
 
+int32 UEquipComponent::GetGripPoseIndex() const
+{
+	return EquippedWeapon != nullptr ? static_cast<int32>(EquippedWeapon->GetGripPose()) : 0;
+}
+
 void UEquipComponent::AplicarEncuadreDeArma()
 {
 	AActor* const Duenyo = GetOwner();

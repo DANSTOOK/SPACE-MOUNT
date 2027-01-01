@@ -12,6 +12,23 @@ class UPointLightComponent;
 class UMaterialInterface;
 class UTexture2D;
 
+/**
+ * Como se sostiene un arma. Un fusil de 75 cm empunyado como una pistola deja
+ * la culata flotando y la mano izquierda en el aire: cada familia tiene su
+ * pose de guardia, y el AnimBP elige por este valor.
+ *
+ * Es un enum y no el nombre de una animacion porque el arma no tiene por que
+ * saber que assets existen: dice que clase de arma es y el AnimBP decide.
+ */
+UENUM(BlueprintType)
+enum class EWeaponGrip : uint8
+{
+	Pistola  UMETA(DisplayName = "Pistola"),
+	Fusil    UMETA(DisplayName = "Fusil"),
+	Subfusil UMETA(DisplayName = "Subfusil"),
+	Pesada   UMETA(DisplayName = "Arma pesada")
+};
+
 /** Aviso de disparo para la presentacion: destello, sonido, decal. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnWeaponFired, const FHitResult&, Hit, bool, bImpacto);
 
@@ -226,6 +243,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|HUD")
 	UTexture2D* GetHudSilhouette() const;
 
+	/** Que pose de guardia pide esta arma. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Animacion")
+	EWeaponGrip GetGripPose() const { return GripPose; }
+
 	/** FOV de guardia propio de esta arma. 0 = el del personaje. */
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Camara")
 	float GetAimFovOverride() const { return AimFovOverride; }
@@ -248,6 +269,10 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Camara", meta = (ClampMin = "0.0", Units = "Centimeters"))
 	float AimArmOverride = 0.0f;
+
+	/** La familia de agarre. Ver EWeaponGrip. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Animacion")
+	EWeaponGrip GripPose = EWeaponGrip::Pistola;
 
 	/** La textura de la silueta. Ver GetHudSilhouette. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|HUD")
