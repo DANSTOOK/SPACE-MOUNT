@@ -2850,13 +2850,11 @@ un delegado dinámico ya atado no es un aviso: para el editor en seco. Los cuatr
 
 ### Lo que este pulido deja abierto
 
-- **El cuello cuenta como crítico.** Su hueso está a 10 cm del de la cabeza y la
-  línea del disparo no los distingue: un tiro al cuello quita 62,5 y no 45. Se
-  arregla solo el día que el physics asset tenga un cuerpo por hueso.
-- **`SK_Astronaut_PhysicsAsset` sigue siendo dos cápsulas.** Mientras siga así,
-  el nombre de hueso que devuelve el trazo no sirve para nada y la zona la tiene
-  que decidir la geometría. Rehacerlo con un cuerpo por hueso mejoraría además
-  el ragdoll.
+- ~~El cuello cuenta como crítico.~~ **Resuelto** con el esqueleto en
+  centímetros y el physics asset de 16 cuerpos: ahora da 1,8.
+- ~~`SK_Astronaut_PhysicsAsset` sigue siendo dos cápsulas.~~ **Resuelto**: son
+  16 cuerpos y 15 restricciones. Ver «Hecho: el personaje ya está en
+  centímetros».
 - **Nada de esto se ha jugado con teclado y ratón de verdad.** El `LocalPlayer`
   no se alcanza desde Python, así que no se puede inyectar input de Enhanced
   Input: el zoom, el bloqueo del cuerpo y el disparo se ejercen por el camino de
@@ -3369,3 +3367,109 @@ horneadas, el `HandGripTransform` escrito en décimas y la compensación de
 `GetZoneMultiplierForShot` mida la distancia de cada hueso al segmento del
 disparo en vez de fiarse de `Hit.BoneName`. Sigue dando 62,5 en la cabeza y 15
 en el antebrazo con el asset viejo puesto.
+
+## Hecho: el personaje ya está en centímetros
+
+El apartado anterior acaba diciendo que el arreglo de verdad es reexportar en
+centímetros y que es una tanda entera. Es esta.
+
+### Dónde estaba el ×100, medido y no supuesto
+
+El `.blend` nunca tuvo la culpa: escena métrica, `scale_length` 1, armature a
+escala 1, personaje de 1,7576 m. Lo que lo metía era el **exportador FBX de
+Blender**, que aplica el factor metros-a-centímetros a la transformada del
+**objeto** armature. Unreal lo importa como escala del hueso `root` y de ahí lo
+hereda todo:
+
+| Medido en la pose de referencia | Antes |
+|---|---|
+| Escala de componente de `root`, `pelvis`, `head`, `hand_r` | **100** en los cuatro |
+| `pelvis` en local | 0,95 (metros) |
+| Alto de la malla | 175,76 cm (correcto, por la escala heredada) |
+
+**Tres salidas que no funcionan**, probadas una por una porque ninguna da error:
+
+| Intento | Resultado |
+|---|---|
+| `apply_scale_options='FBX_SCALE_ALL'` en el export | escala del root sigue en **100** |
+| `convert_scene_unit=True` en el import | 100 |
+| `import_uniform_scale=100` | **10000**: multiplica la escala del root, no la hornea |
+
+### Lo que sí funciona
+
+Escalar los **datos** ×100 en Blender y cancelar con `global_scale=0.01` el ×100
+que el exportador aplica siempre. Eso deja el FBX con las coordenadas ya en
+centímetros y el nodo a escala 1.
+
+**El `.blend` se queda en metros y no hay una segunda versión.** El escalado
+ocurre en memoria dentro de `Art/Scripts/export_cm.py`, justo antes de exportar,
+así que las dos versiones no pueden divergir: no hay segunda versión que
+mantener. Y el rig del retrato, las luces de Cycles y el ragdoll siguen en las
+unidades en las que se ajustaron.
+
+Tres detalles del escalado que cuestan una ronda cada uno:
+
+- **Los huesos conectados comparten punto.** Mover la cabeza de un hijo arrastra
+  la cola del padre, así que escalar en sitio multiplica **una vez por nivel de
+  profundidad**: medido, `spine_03` salía a 12800 en vez de 128. Hay que tomar la
+  foto de todos, desconectar, escribir y reconectar.
+- **Las curvas de posición también se escalan.** `pose_bone.location` va en
+  unidades del armature; con el reposo ×100 las claves viejas moverían la
+  centésima parte. Son 36 curvas. Las rotaciones no se tocan: son invariantes a
+  la escala.
+- **Malla y armature no se escalan por objeto.** La malla cuelga del armature,
+  así que poner los dos a escala 100 da ×10000 en la malla. Se escalan los
+  vértices y los huesos de edición, que es inequívoco.
+
+### Lo que hubo que reimportar y retocar
+
+La malla y **las 18 animaciones**, cada una a su subcarpeta y con su nombre
+exacto, para que `replace_existing` las sustituya en su sitio y el AnimBP, los
+montajes y el BlendSpace sigan apuntando a ellas. Se conservaron solos el
+material (`M_Astronaut_Body`), el esqueleto y las duraciones.
+
+**El agarre del arma deja de ir en décimas.** Con la mano a escala 1, lo que
+antes multiplicaba el padre hay que escribirlo entero:
+`HandGripTransform` pasa de `(0,0205, −0,148, 0,0458)` a
+**`(2,05, −14,811, 4,578)`** en los dos Blueprints de arma. La rotación y la
+escala no cambian.
+
+**Ojo con el láser enemigo: hereda del blaster.** Al multiplicar los dos en
+bucle, el segundo leyó el valor ya corregido del padre y salió a `(205, −1481,
+458)`. Se fija explícito.
+
+**El casco y su socket no hubo que tocarlos.** `HelmetSocket` sigue dando
+rotación de mundo 0 y ahora escala **1**, así que la compensación de −92,6° y el
+`SetWorldScale3D(1,1,1)` siguen valiendo tal cual.
+
+### El physics asset, por fin
+
+Generado con los valores **por defecto** —sin forzar `Create Body for All Bones`
+ni bajar `Min Bone Size`—: **16 cuerpos y 15 restricciones**. El filtro de serie
+descarta dedos y puntas de pie, que es lo que debe hacer.
+
+| Trazo contra 8 huesos conocidos | 2 cápsulas | 28 forzados | **16 en cm** |
+|---|---|---|---|
+| Huesos acertados | 1 | 2 | **4** |
+| Distancia del impacto al hueso | — | 51-89 cm | **11-35 cm** |
+
+Los cuatro que no aciertan devuelven el **hueso vecino** (cuello → `spine_03`,
+antebrazo → `upperarm_r`), no un hueso del otro lado del cuerpo. Y 11-35 cm es
+la anchura real de un cuerpo: el láser acierta donde se ve que acierta.
+
+### Comprobado en PIE
+
+| Caso | Resultado |
+|---|---|
+| Zonas de daño | cabeza **2,5**, cuello **1,8**, torso 1,0, muslo 0,75, antebrazo 0,6 |
+| Distancia del arma al hueso de la mano | **15,64 cm**, escala 0,9 |
+| Desenfundar y disparar | los dos `true` |
+| Casco | escala **1**, a 0,0 cm del hueso `head` |
+| Muertes | salen las variantes, pelvis **57,5** y **33,6** |
+| Duraciones de los 18 clips | iguales (Walk 1,333 s, Run 1,000, DeathKnees 2,833) |
+
+Las muertes quedan **2,2 cm más altas** que los números viejos de este documento,
+y es la cápsula, no la animación: el personaje de pie flota lo mismo.
+
+**El cuello ya no cuenta como crítico.** Estaba anotado como cabo suelto: con
+las dos cápsulas, un tiro al cuello quitaba 62,5 en vez de 45. Ahora da 1,8.
