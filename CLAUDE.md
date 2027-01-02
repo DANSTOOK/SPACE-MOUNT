@@ -5171,3 +5171,61 @@ Tres trampas de ese camino, las tres mudas:
   mira hacia abajo: con `pitch −10°`, 750 cm de rayo dejaron al enemigo a
   z = −133 y el disparo dio al terreno. Hay que poner el cabeceo a cero y dejar
   un tic para que el brazo de cámara siga al control.
+
+## El sprint tiene estado propio
+
+`Shift` subía `MaxWalkSpeed` a 450 pero el BlendSpace se quedaba clavado en el
+tope de correr, así que el patinaje pasaba de 2× a 3×. Ahora hay un estado
+`Sprint` en la máquina `Locomotion`, con `A_Astronaut_Sprint` en bucle.
+
+| Transición | Regla | Mezcla |
+|---|---|---|
+| Moving → Sprint | `bCorriendo` y `Speed > 10` | 0,18 s |
+| Sprint → Moving | no `bCorriendo` o `Speed <= 10` | 0,18 s |
+| Sprint → JumpStart | `bIsFalling` | 0,1 s |
+
+**`bCorriendo` sale del MODO, no de la velocidad.** Shift sube `MaxWalkSpeed`
+de 300 a 450 de golpe, así que es un dato discreto y estable; un umbral sobre
+la velocidad real haría entrar y salir del estado cada vez que la rozaras, que
+es exactamente el parpadeo por el que andar y correr se juntaron en un
+BlendSpace en su día.
+
+Y se lee del `CharacterMovement`, **sin castear al personaje**: este AnimBP lo
+comparten el jugador y el enemigo, y el enemigo va a 160, así que nunca pasa el
+umbral sin que haya que preguntarle quién es.
+
+### El clip no representa un sprint, y eso hay que saberlo
+
+Medida la zancada en Blender, con el mismo método que andar y correr:
+
+| Clip | Zancada | Respecto a correr |
+|---|---|---|
+| `A_Walk` | 78,8 cm | 0,88× |
+| `A_Run` | 89,2 cm | 1,00× |
+| `A_Sprint` | **99,4 cm** | **1,11×** |
+
+Un 11 % más de zancada no es un sprint: es la misma carrera un poco más
+abierta. Por eso el estado **por sí solo casi no quita patinaje**, y de momento
+lo que los separa es la cadencia: `rate_scale` de `A_Astronaut_Sprint` a
+**1,4**, que sube la velocidad que el clip representa de ~163 a ~228 cm/s y
+deja el patinaje a 450 en **1,97×** — el mismo nivel que el proyecto ya aceptó
+para correr (300/146 = 2,05×).
+
+**El clip nacía sin bucle.** `loop` estaba en `false` en la secuencia
+importada; puesto a `true`.
+
+Comprobado en PIE llamando al evento de Enhanced Input, no escribiendo la
+propiedad:
+
+| | Resultado |
+|---|---|
+| `MaxWalkSpeed` antes / justo después de Shift | 300 → **450** en el mismo tic |
+| `bCorriendo` en el AnimBP | **true** desde el primer tic y durante 30 |
+| Velocidad real alcanzada | **450 cm/s** |
+| Con el personaje quieto | `bCorriendo` **false** |
+
+**Un aviso sobre el `save` del AnimBP justo tras reconstruir el grafo.** La
+primera llamada a `save_asset` reventó con *«Accessed None … K2Node_DynamicCast_AsCharacter
+en algo distinto de una UClass»*: es el CDO reinstanciándose y evaluando
+`BlueprintUpdateAnimation` sin peón. Repetida la llamada, compila y guarda
+limpio. No es un fallo del grafo.
