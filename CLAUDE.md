@@ -5636,3 +5636,15 @@ lo que se escriba en C++ lo pisa el Blueprint.
 el `ACharacter` limpio de referencia; el peón que juega es
 `BP_ThirdPersonCharacter`, que es donde hay que mirar cuando la cámara no
 aparece en el panel de componentes.
+
+## El banco de trabajo se abría con F
+
+La F filtraba por «el objetivo lleva un `UInventoryComponent`». El cofre lleva
+uno, así que quedaba fuera y solo abría con E, como debe. **El banco no lleva
+ninguno**, así que se colaba por el filtro y la F lo abría.
+
+La salida fácil era castear a `ACraftingStationBase`, y se descartó por la
+regla 2 del proyecto. `RecogerDelSuelo` pregunta ahora por la interfaz —
+`OpensPanel`, que ya existía y que el banco devuelve `true` — en vez de por el
+componente. Quien se abre, se abre con E, y un dron o una terminal nuevos
+entran sin tocar al personaje.
