@@ -133,7 +133,9 @@ ACCIONES = [
 SOLO_POSES = ('A_AimRifle', 'A_AimSMG', 'A_AimHeavy', 'A_Sprint')
 # 'guardia' reexporta solo las tres que tocan el apoyo a dos manos.
 SOLO_GUARDIA = ('A_Aim', 'A_Draw', 'A_Holster')
-SIN_MALLA = ('poses', 'guardia')
+# 'sprint' reexporta solo el ciclo de carrera rapida.
+SOLO_SPRINT = ('A_Sprint',)
+SIN_MALLA = ('poses', 'guardia', 'sprint')
 
 res = {'curvas_de_posicion_escaladas': curvas,
        'comprobacion_cm': {n: round(arm.data.bones[n].head_local.z, 2)
@@ -145,6 +147,8 @@ if MODO != 'malla':
         if MODO == 'poses' and accion not in SOLO_POSES:
             continue
         if MODO == 'guardia' and accion not in SOLO_GUARDIA:
+            continue
+        if MODO == 'sprint' and accion not in SOLO_SPRINT:
             continue
         if accion not in bpy.data.actions:
             res[fichero] = 'FALTA LA ACCION'

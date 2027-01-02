@@ -27,15 +27,15 @@ NUEVA = 'A_Sprint'
 # Cuanto se agranda cada cosa respecto a correr. Las piernas mandan: son las
 # que fijan la zancada y por tanto la velocidad que el clip representa.
 GANANCIA = {
-    'thigh_l': 1.18, 'thigh_r': 1.18,
-    'calf_l': 1.12, 'calf_r': 1.12,
-    'upperarm_l': 1.25, 'upperarm_r': 1.25,
-    'lowerarm_l': 1.10, 'lowerarm_r': 1.10,
+    'thigh_l': 1.55, 'thigh_r': 1.55,
+    'calf_l': 1.22, 'calf_r': 1.22,
+    'upperarm_l': 1.75, 'upperarm_r': 1.75,
+    'lowerarm_l': 1.40, 'lowerarm_r': 1.40,
 }
 # Inclinacion extra hacia delante, en grados, sumada al reposo de la curva.
 # Correr ya va a 14,5 grados de columna; un sprint pide algo mas, pero no los
 # 30 que tenia antes de corregirse, que era postura de velocista.
-INCLINACION = {'spine_01': 4.0, 'spine_02': 3.0, 'neck_01': -3.5}
+INCLINACION = {'spine_01': 6.0, 'spine_02': 4.0, 'neck_01': -5.5}
 
 res = {}
 src = bpy.data.actions[ORIGEN]
@@ -141,6 +141,13 @@ res['unidades_por_metro'] = round(FACTOR, 4)
 res['curvas_pelvis_location'] = [fc.array_index for fc in fcurves_of(act) if fc.data_path == 'pose.bones["pelvis"].location']
 
 def curva_pelvis(idx):
+    # La que de verdad se evalua es la que enumera fcurves_of, no la que
+    # devuelve cb.fcurves: con las ganancias de sprint el pie se hundia 1,6 cm
+    # y el plantado no corregia nada, porque escribia en otro objeto. El
+    # propio script lo delataba con mismo_objeto=False.
+    for fc in fcurves_of(act):
+        if fc.data_path == 'pose.bones["pelvis"].location' and fc.array_index == idx:
+            return fc
     # Solo en la bolsa de canales ENLAZADA al slot que el armature usa.
     # fcurves_of recorre todas las capas y bolsas de la accion, y escribir en
     # una que no es la enlazada no mueve nada: las claves entran y la pose no
