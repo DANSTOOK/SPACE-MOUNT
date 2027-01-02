@@ -4927,3 +4927,154 @@ Dos cosas más del camino:
 El repositorio solo tenía `main`. Ahora las tandas aterrizan en **`qa`** y
 `main` recibe únicamente lo que pasa el pase de tester. Falta la regla de
 protección de `main` en GitHub, que se pone desde la web.
+
+## Shift: correr en el suelo, esquivar en el aire
+
+Una sola tecla y el contexto decide. Dos teclas obligarían a aprender dos cosas
+para lo que el jugador vive como «impulsarse», y la mochila propulsada es la
+misma en los dos casos.
+
+| Estado | Qué hace Shift |
+|---|---|
+| En el suelo | `MaxWalkSpeed` de **300 a 450** mientras se mantiene |
+| En el aire | `UJetpackDashComponent::TryDash()`, un impulso lateral |
+
+`IA_Sprint` está en `IMC_Default.DefaultKeyMappings` con **LeftShift y
+RightShift**, y el reparto lo hace el `Started` del evento preguntando
+`IsFalling` al `CharacterMovement`. El `Completed` devuelve los 300 **sin
+condición**: si sueltas la tecla en el aire, al caer no puedes quedarte
+corriendo a 450 para siempre.
+
+`UJetpackDashComponent` no tiene Tick. El enfriado es una marca de tiempo que se
+compara, y la cuenta de esquivas en el aire la reinicia `LandedDelegate` del
+`ACharacter`, con guarda `IsAlreadyBound`.
+
+| Propiedad | Valor |
+|---|---|
+| `DashImpulse` | 1100 |
+| `DashUpImpulse` | 220 |
+| `DashCooldown` | 1,1 s |
+| `DashesPerAirborne` | 1 |
+| `bOnlyWhileFalling` | cierto |
+
+**El impulso sustituye la velocidad horizontal pero no la vertical.**
+`LaunchCharacter(Impulso, true, false)`: con `bZOverride` la esquiva borraría la
+caída y el personaje se quedaría flotando.
+
+Comprobado en PIE llamando a los dos eventos de Enhanced Input del personaje,
+no escribiendo la propiedad:
+
+| Caso | Resultado |
+|---|---|
+| `MaxWalkSpeed` en reposo | 300 |
+| Con Shift pulsado | **450** |
+| Al soltar | **300** |
+| `CanDash` cayendo | cierto |
+| `TryDash` cayendo | **cierto** |
+| Segunda esquiva sin tocar suelo | **falsa** |
+| Enfriado que deja | **1,1 s** |
+
+**Una trampa de medida: `LaunchCharacter` e `IsFalling` en el mismo fotograma.**
+El primer intento lanzó al personaje hacia arriba y preguntó acto seguido si
+caía: `IsFalling` devolvió **falso**, porque el modo de movimiento no cambia
+hasta la siguiente actualización, y con `bOnlyWhileFalling` el dash se negó sin
+que nada estuviera mal. Para medirlo hay que poner `MOVE_FALLING` a mano.
+
+## R recarga si llevas arma, y cura si no
+
+`IA_UseItem` ya existía para los botiquines. Ahora mira primero si hay un arma
+desenfundada: si la hay, llama a `TryReload()`, que purga el calor; si no, sigue
+siendo el botiquín de siempre.
+
+Es la tecla que todo el mundo busca para recargar, y empuñando un arma no hay
+nada que «usar». `TryReload` devuelve `false` si el arma está fría, así que
+pulsarla de más no hace nada.
+
+## Los siete rangos de la BRP, ya como assets
+
+La especificación del usuario está más arriba; esto es lo que existe en el
+proyecto. Siete `UEnemyRankDataAsset` en
+`Characters/Enemies/Ranks/`, y `BP_Enemy_Dummy` lleva puesto `DA_Rank_Rekrut`.
+
+| Asset | Vida | Escudo | Vista / pierde | Cadencia | Arma |
+|---|---|---|---|---|---|
+| `DA_Rank_Rekrut` | 60 | 0 | 1100 / 1400 | 1,8 s | `BP_Weapon_EnemyLaser` |
+| `DA_Rank_Unteroffizier` | 75 | 0 | 1800 / 2300 | 3,0 s | `BP_Weapon_E_Carabina` |
+| `DA_Rank_Feldwebel` | 150 | 75 | 1200 / 1600 | 0,8 s | `BP_Weapon_E_Avispa` |
+| `DA_Rank_Wissenschaftler` | 90 | 50 | 1400 / 1800 | 2,4 s | `BP_Weapon_EnemyLaser` |
+| `DA_Rank_Kommandant` | 300 | 100 | 1600 / 2100 | 1,6 s | `BP_Weapon_E_Disgregador` |
+| `DA_Rank_Direktor` | 800 | 250 | 2000 / 2600 | 1,4 s | `BP_Weapon_E_Carabina` |
+| `DA_Rank_Versuchsobjekt` | 1000 | 200 | 2000 / 2600 | 1,4 s | `BP_Weapon_E_Disgregador` |
+
+**Rekrut lleva los mismos números que el enemigo ya tenía.** Enchufarlo no
+cambia el balance, así que lo que se prueba es el camino —que `AplicarRango`
+corre y escribe— y no una mezcla de camino nuevo y balance nuevo.
+
+### A los enemigos no se les da el arma del jugador
+
+`BP_Weapon_E_*` son hijas de las del jugador, en
+`Systems/Combat/Weapons/Enemy/`. Darles la carabina tal cual sería **48 de daño
+sin dispersión**: tres tiros y estás muerto. Y peor, esas armas pintan números
+de daño, que saldrían flotando sobre la cabeza del propio jugador.
+
+| Arma enemiga | Daño | Cono | Cadencia | Números |
+|---|---|---|---|---|
+| `BP_Weapon_E_Carabina` | 16 | 3,5° | 2,2 s | no |
+| `BP_Weapon_E_Avispa` | 5 | 4,5° | 0,18 s | no |
+| `BP_Weapon_E_Disgregador` | 7 ×4 | 7,0° | 1,6 s | no |
+
+Las tres llevan además retroceso y sacudida de cámara a **cero**: esas dos
+cosas mueven la cámara del jugador, y un enemigo no tiene cámara que mover.
+
+**El binding de Python quita la `b` de los booleanos.** `bShowDamageNumbers` se
+escribe `show_damage_numbers`; con `b_show_damage_numbers` la propiedad «no
+existe». Es fácil perder una ronda con esto porque el nombre parece el correcto.
+
+## El aviso de arma sobrecalentada
+
+`AvisoCalor` es un `TextBlock` anclado al **0,40 de alto, centrado**: justo
+encima de la mira. No va en la esquina del medidor a propósito — cuando el arma
+se niega a disparar el jugador está mirando al enemigo, no a su HUD.
+
+Se enciende en `AlCambiarCalor`, que ya recibía `bSobrecalentada`, y se apaga
+también desde `MostrarArma(false)`, para que enfundar con el arma caliente no
+deje el cartel colgado.
+
+**El tope de disparos se baja en el CDO, no en la instancia.**
+`ShotsBeforeOverheat` es `EditDefaultsOnly`, así que para sobrecalentar un arma
+en una sola llamada hay que escribirlo en el CDO de su clase y devolverlo
+después. Sin eso hacen falta tantas llamadas como disparos: las trece seguidas
+de un script caen en el mismo fotograma y **las frena la cadencia, no el
+calor** — de la Avispa salió **una** de trece.
+
+| Comprobado en partida | Resultado |
+|---|---|
+| Recoger el arma del suelo | ranura 0, `HasEquippable` cierto |
+| Elegir la ranura | `IsDrawn` **cierto**, sin apuntar |
+| Disparar con el tope en 1 | `IsOverheated` cierto, 4,2 s de enfriado |
+| El cartel en pantalla | **«ARMA SOBRECALENTADA»** en ámbar sobre la mira |
+| El bloque del arma | «Avispa MK-II» con **su** silueta, no la del blaster |
+
+### Lo que esta tanda deja abierto
+
+- **No hay estado de sprint en el AnimBP.** A 450 el BlendSpace se queda en el
+  tope de correr, así que el patinaje sube de 2× a 3×. El clip `A_Sprint` está
+  exportado y sin usar; hace falta un estado propio, porque `BlendSpace1D` es
+  de solo lectura desde Python y no se le puede añadir una muestra.
+- **El relleno apagado del medidor sigue igual.** Cambiarlo pide rehacer
+  `M_UI_ArmaCalor`: `Material.expression_collection` no está expuesto en UE 5.9,
+  así que a un material que ya existe no se le pueden tocar los nodos.
+- **Ni Shift ni R se han pulsado de verdad.** La sesión es remota —el clic en
+  segundo plano se rechaza y la captura de pantalla completa devuelve 0×0—, así
+  que todo se ejerció llamando a los eventos de Enhanced Input del personaje,
+  que es el eslabón más cercano al teclado alcanzable desde Python.
+- **Los seis rangos que no son Rekrut no los usa nadie.** Son assets inertes
+  hasta que alguien cree el Blueprint de enemigo que los lleve.
+- **`BaseShield` y `PrimaryDamageType` no los consume nada todavía.**
+  `UHealthComponent` no tiene escudo; cuando lo tenga, va ahí y no en el
+  enemigo, por la misma costura que mantiene el daño en un solo sitio.
+- **El color del rango y la hombrera tampoco se leen.** Están en el asset, pero
+  ningún Blueprint de enemigo los aplica al material ni monta la pieza.
+- **Una chapa de enemigo salió enorme en la captura**, arriba a la izquierda.
+  El widget va en espacio de pantalla y no tiene tope de tamaño, así que un
+  enemigo muy cerca la dibuja gigante. Queda por confirmar y acotar.
