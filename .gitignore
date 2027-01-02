@@ -52,3 +52,16 @@ Content/Collections/
 *.bak[0-9]
 scratchpad/
 Art/Scripts/__pycache__/
+
+# Pack de nebulosas: 1,7 GB, y solo se usa un cubemap. Se sube TC_Skybox_01
+# —que leen la SkyLight y M_Skybox_Cube— y el resto se queda fuera.
+# Las reglas reincluyen carpeta a carpeta: git no deja rescatar un fichero
+# cuyo directorio padre esta excluido.
+/Content/Animated_Nebulas_Starter_Pack/*
+!/Content/Animated_Nebulas_Starter_Pack/Planet_System
+/Content/Animated_Nebulas_Starter_Pack/Planet_System/*
+!/Content/Animated_Nebulas_Starter_Pack/Planet_System/Textures
+/Content/Animated_Nebulas_Starter_Pack/Planet_System/Textures/*
+!/Content/Animated_Nebulas_Starter_Pack/Planet_System/Textures/T_HDRIs
+/Content/Animated_Nebulas_Starter_Pack/Planet_System/Textures/T_HDRIs/*
+!/Content/Animated_Nebulas_Starter_Pack/Planet_System/Textures/T_HDRIs/TC_Skybox_01.uasset
