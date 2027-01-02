@@ -5229,3 +5229,66 @@ primera llamada a `save_asset` reventó con *«Accessed None … K2Node_DynamicC
 en algo distinto de una UClass»*: es el CDO reinstanciándose y evaluando
 `BlueprintUpdateAnimation` sin peón. Repetida la llamada, compila y guarda
 limpio. No es un fallo del grafo.
+
+## La escena estaba oscura: no era el material, era la exposición
+
+El astronauta salía casi negro y llevaba tandas anotado como cabo suelto. Dos
+pruebas descartan lo primero que uno piensa:
+
+- En git, `Characters/Astronaut/Textures/` y `Materials/` **no tienen un solo
+  cambio desde `ae55db4`**, el commit en que el personaje entró al repositorio.
+- En el editor están bien: `SK_Astronaut` → `M_Astronaut_Body`, BaseColor en
+  sRGB/`TC_DEFAULT`, Normal en `TC_NORMALMAP`, y Roughness y Metallic en
+  `SRGB=false` + `TC_MASKS`.
+
+Eran **tres cosas del nivel**, y ninguna daba error:
+
+| Qué | Antes | Ahora |
+|---|---|---|
+| SkyLight | **no había ninguna** | `SkyLight_Nebulosa`, móvil, cubemap del pack, intensidad 3,2 |
+| Sol | intensidad **1,2** | **7,0**, móvil, (255, 250, 240) |
+| Exposición | automática | **clavada** con un `PostProcessVolume` sin límites |
+
+**La exposición es la que más pesaba, y la pista vino del propio pack.** Sus
+mapas de ejemplo (`HDRI_Example_Map`) **no llevan SkyLight ninguna**; lo que
+llevan es un `PostProcessVolume` ilimitado con `min = max = 1,0` y bias 1,0.
+Con el terreno lunar blanco quemado, la exposición automática cierra el
+diafragma para ese blanco y **oscurece todo lo demás**: el personaje salía
+negro por culpa del suelo, no por falta de luz sobre él.
+
+Visto en partida: con la exposición clavada se leen los paneles claros del
+traje, la mochila y los detalles naranjas.
+
+### El cielo: cubemap por dirección, no el Blueprint del pack
+
+`BP_Star_Dome` se probó y **no se dibuja en este mapa**. Dos motivos medidos:
+
+- Su componente viene con escala relativa **1e9**: radio de 500.000 km, que es
+  lo que pide el mapa del pack —donde el agujero negro está a 1e13— pero queda
+  fuera del plano lejano en un sandbox normal.
+- Bajado a 15 km seguía negro, y leyendo el componente sus materiales salen
+  **vacíos**: el Blueprint pinta con un `MID` que crea él, y ese MID no
+  sobrevive fuera de su contexto.
+
+La salida es la que este proyecto ya tenía documentada y funcionando:
+`M_Skybox_Cube`, **sin iluminar y a dos caras**, con un
+`TextureSampleParameterCube` alimentado por `CameraVectorWS` y multiplicado por
+un parámetro `Brillo` (1,6), sobre una esfera del motor a 150 km, sin colisión
+y sin sombras. Muestrear por dirección **no tiene costuras porque no hay
+aristas**, que era el defecto de los seis planos de antes.
+
+El cubemap es `TC_Skybox_01` del pack, y es además el que lee la SkyLight
+(`SLS_SPECIFIED_CUBEMAP`), así que el relleno de la escena tiene el color del
+cielo que se ve.
+
+### Lo que esto deja abierto
+
+- **El pack pesa 1,7 GB**, y `TC_Skybox_01` solo **310 MB**. No se ha subido al
+  repositorio: `.git` ya pesa 1,8 GB y esto lo doblaría. Mientras no se suba,
+  quien clone el proyecto verá el cielo negro. Las salidas son subir solo el
+  cubemap que se usa, o reimportarlo a menor resolución.
+- **El terreno sigue blanco quemado.** Ya no arrastra al personaje con él
+  porque la exposición está clavada, pero el material del suelo sigue siendo
+  demasiado claro para la Luna.
+- **El aviso de «conjunto de transmisión de textura supera el presupuesto»**
+  sale en pantalla en PIE, y es de las texturas del pack.
