@@ -100,10 +100,15 @@ void UEquipComponent::RefreshFromHotbar()
 
 	UItemDataAsset* const Elegido = Inventory->GetSelectedItem();
 
-	// La misma de antes: ya esta preparada, no hay nada que hacer. Elegir la
-	// ranura no la saca a la mano; eso es cosa de apuntar.
+	// La misma de antes: ya esta preparada. Solo queda sacarla a la mano si
+	// por lo que sea estaba guardada —recoger un arma con esa ranura ya
+	// elegida llega por aqui, sin pasar por OnHotbarSelectionChanged.
 	if (Elegido != nullptr && Elegido == EquippedItem && EquippedActor != nullptr)
 	{
+		if (!bDrawn)
+		{
+			Draw();
+		}
 		return;
 	}
 
@@ -130,9 +135,20 @@ void UEquipComponent::RefreshFromHotbar()
 		return;
 	}
 
-	// Objeto empunyable distinto del actual: se cambia, pero enfundado.
+	// Objeto empunyable distinto del actual: se cambia y SE SACA A LA MANO.
+	//
+	// Antes se quedaba en la cadera y solo salia al apuntar. La idea era que
+	// el personaje no fuera por el mapa empunyando al pasar por esa ranura,
+	// pero el efecto era peor que el problema: elegias un arma y no cambiaba
+	// nada en pantalla, asi que no habia forma de saber cual llevabas sin
+	// abrir la mochila. Ahora elegir es empunyar, con su montaje de
+	// desenfundar y su pose de guardia, y apuntar solo hace el zoom.
 	DestroyEquipped();
 	Prepare(Elegido);
+	if (EquippedActor != nullptr && !bDrawn)
+	{
+		Draw();
+	}
 }
 
 bool UEquipComponent::TryDraw()

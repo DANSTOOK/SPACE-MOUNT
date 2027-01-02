@@ -10,6 +10,8 @@
 
 #include "Components/CapsuleComponent.h"
 #include "Components/WidgetComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "TimerManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "Math/RandomStream.h"
@@ -82,6 +84,12 @@ void AEnemyBase::BeginPlay()
 		}
 	}
 
+	if (GetWorld() != nullptr && StatusWidgetCheckInterval > 0.0f)
+	{
+		GetWorld()->GetTimerManager().SetTimer(ChapaTimer, this,
+			&AEnemyBase::ActualizarChapa, StatusWidgetCheckInterval, true);
+	}
+
 	if (WeaponClass != nullptr && GetWorld() != nullptr)
 	{
 		FActorSpawnParameters Params;
@@ -110,6 +118,10 @@ void AEnemyBase::HandleDeath(AActor* Killer)
 	// Un cadaver no vigila ni tiene barra de vida. Se apaga aqui y no en el
 	// Blueprint porque morir es lo mismo para todos los enemigos.
 	SetAwareness(EEnemyAwareness::Tranquilo, 0.0f);
+	if (GetWorld() != nullptr)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(ChapaTimer);
+	}
 	if (StatusWidget != nullptr)
 	{
 		StatusWidget->SetHiddenInGame(true);
@@ -234,8 +246,49 @@ void AEnemyBase::HandleHealthChanged(float NewHealth, float MaxHealth, float Del
 
 	if (MaxHealth > 0.0f && NewHealth < MaxHealth)
 	{
-		StatusWidget->SetHiddenInGame(false);
+		ActualizarChapa();
 	}
+}
+
+void AEnemyBase::ActualizarChapa()
+{
+	if (StatusWidget == nullptr)
+	{
+		return;
+	}
+	if (IsDead())
+	{
+		StatusWidget->SetHiddenInGame(true);
+		return;
+	}
+
+	// Lo de siempre: tranquilo y con la vida llena no hay nada que contar.
+	bool bVer = (Awareness != EEnemyAwareness::Tranquilo)
+		|| (Health != nullptr && Health->GetHealthPercent() < 1.0f);
+
+	// Y lo nuevo: un UWidgetComponent en espacio de PANTALLA se dibuja
+	// proyectando su posicion de mundo, y detras de la camara esa proyeccion
+	// no significa nada: la chapa aparece en un sitio cualquiera del cuadro.
+	// Asi salia un "!" pegado al casco del jugador mientras el enemigo que lo
+	// emitia estaba a su espalda.
+	if (bVer)
+	{
+		if (APlayerController* const Mando = UGameplayStatics::GetPlayerController(this, 0))
+		{
+			FVector Ojo;
+			FRotator Mirada;
+			Mando->GetPlayerViewPoint(Ojo, Mirada);
+			const FVector Hacia = GetActorLocation() - Ojo;
+			const float Lejos = Hacia.Size();
+			// 0,1 y no 0: justo en el borde del cuadro la proyeccion ya se
+			// dispara, asi que se corta un poco antes de los 90 grados.
+			bVer = Lejos > KINDA_SMALL_NUMBER
+				&& FVector::DotProduct(Mirada.Vector(), Hacia / Lejos) > 0.1f
+				&& (StatusWidgetMaxDistance <= 0.0f || Lejos < StatusWidgetMaxDistance);
+		}
+	}
+
+	StatusWidget->SetHiddenInGame(!bVer);
 }
 
 bool AEnemyBase::IsWeaponReady_Implementation() const
@@ -265,12 +318,7 @@ void AEnemyBase::SetAwareness(EEnemyAwareness NuevoEstado, float Fraccion)
 
 	// La chapa se ve en cuanto hay algo que contar. Tranquilo y a cero es el
 	// unico caso en que no hay nada.
-	if (StatusWidget != nullptr && !IsDead())
-	{
-		const bool bAlgoQueContar = (Awareness != EEnemyAwareness::Tranquilo)
-			|| (Health != nullptr && Health->GetHealthPercent() < 1.0f);
-		StatusWidget->SetHiddenInGame(!bAlgoQueContar);
-	}
+	ActualizarChapa();
 
 	OnAwarenessChanged.Broadcast(Awareness, AwarenessFraction);
 	BP_OnAwarenessChanged(Awareness, AwarenessFraction);

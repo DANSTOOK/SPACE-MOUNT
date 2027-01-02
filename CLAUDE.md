@@ -4605,3 +4605,111 @@ Unreal los números; en Blender, la imagen.
   carabina hace el gesto del blaster y acaba mezclando a la guardia de fusil.
 - **Nadie lo ha jugado con ratón y teclado.** La sesión es remota: el clic en
   segundo plano se rechaza y la captura de pantalla completa devuelve 0×0.
+
+## El cofre de verdad, el aviso que saltaba de lejos y la cadencia
+
+### El cofre ya no es un cubo
+
+El modelo que dejó el usuario entra **directo, sin pasar por Blender**, y eso se
+midió antes de decidirlo: base y tapa con UVs (`UVChannel_1`), un material,
+15.648 tris, apoyado en Z = −0,08 cm y centrado en XY, 115×82×74 cm. No había
+nada que corregir, así que pasarlo por Blender habría sido trabajo por gusto.
+
+Los fuentes van a `Art/Source/Chest/`, fuera de `Content/`, que es la regla 1
+del proyecto; llegaron en `Content/SpaceMount/assts/cofres/` y esa carpeta se
+borró.
+
+| Asset | Qué es |
+|---|---|
+| `Systems/Inventory/Chests/SM_Chest` | la malla, base y tapa unidas en una pieza |
+| `Chests/M_Chest` | los cuatro canales cableados |
+| `Chests/Textures/T_Chest_*` | BaseColor, Normal, Roughness, Metallic, tope 2048 |
+
+**Roughness y Metallic volvieron a entrar como sRGB.** Es la tercera vez en este
+proyecto —el astronauta, el blaster y ahora el cofre— y el patrón es siempre el
+mismo: el import acierta con el Normal porque lo detecta **por el nombre del
+fichero**, y cuela los demás como color. Corregidos a `SRGB=false` y `TC_Masks`.
+
+El fuente trae además un `MetallicSmoothness` empaquetado a la manera de Unity
+(metálico en R, suavizado en A). Se usa el `Rougness.tga.png` suelto, que no
+necesita desempaquetar nada.
+
+**Cambiar la malla en el Blueprint no llegó a los tres cofres del mapa.** Los
+actores colocados llevan la malla **serializada en la instancia**, así que
+seguían siendo cubos después de tocar la clase. Hay que escribirla actor por
+actor y guardar el nivel.
+
+| Cofre | Escala | Ancho real |
+|---|---|---|
+| Caja de repuestos (taller) | 0,95 | **109 cm** |
+| Caja de suministros | 0,84 | 97 cm |
+| Caja de enfermería | 0,62 | **71 cm** |
+
+### El aviso de recoger saltaba a cuatro metros, y no era la esfera del Blueprint
+
+Reportado como que detecta las armas de muy lejos. Lo primero fue mirar el
+radio, que estaba en **180 cm** en la clase: más de lo que apetece, pero no
+explicaba lo que se veía. Lo que lo explicaba es que **cada montón del mapa
+tenía su propio radio guardado**, y ninguno era 180:
+
+| Radio de mundo de los 15 pickups | Antes | Ahora |
+|---|---|---|
+| Valores distintos encontrados | 180 / 300 / 341 / 356 / 357 / **493** | **150** en los quince |
+| Distancia a la que saltaba el aviso | 320 cm y más | **180 cm** centro a centro |
+
+El 493 no es un despiste al colocarlos: **el radio se guarda sin escalar y la
+esfera que cuenta es radio × escala del actor**. Los props nuevos del bloque 5
+llevan `WorldScale` de hasta 2,74 —el vial, que si no no se ve en el suelo—, así
+que el mismo número producía esferas del doble y del triple. Ahora se fija el
+radio de **mundo** a 150 cm dividiendo por la escala de cada uno.
+
+Los 180 cm de la medida final son de centro a centro: con la cápsula del
+personaje de por medio, es estar justo encima del objeto.
+
+**Cabo suelto honesto:** lo que se genere al tirar un objeto nace con los 150 cm
+**sin escalar** del Blueprint, así que un prop grande volverá a tener la esfera
+de más. El arreglo bueno es normalizar el radio por la escala en
+`APickupActorBase`, donde ya se aplica el aspecto; queda pendiente.
+
+### La cadencia ya dice de qué arma se trata
+
+Estaban demasiado juntas y la carabina era la peor: 48 de daño cada 0,62 s se
+siente automática, no de precisión.
+
+| Arma | Antes | Ahora | Daño |
+|---|---|---|---|
+| Avispa MK-II | 0,09 s | 0,09 s | 11 |
+| Pottercrull | 0,25 s | **0,28 s** | 25 |
+| Carabina Krahe | 0,62 s | **1,05 s** | 48 |
+| Disgregador | 0,85 s | **1,15 s** | 16 ×4 |
+
+### Elegir la ranura vuelve a desenfundar
+
+Estaba escrito en este documento que «elegir la ranura no desenfunda; desenfundar
+es apuntar», y se cambia **a petición del usuario**: con cuatro armas, tener que
+pulsar el botón derecho para ver cuál llevas hace la selección confusa. Ahora
+`RefreshFromHotbar` llama a `Draw()` tras preparar el actor, y también si la
+ranura elegida ya tenía el arma puesta pero enfundada.
+
+### Comprobado en PIE
+
+| Caso | Resultado |
+|---|---|
+| Elegir la ranura del arma | `HasEquippable` cierto y **`IsDrawn` cierto**, sin apuntar |
+| Carabina, dos tiros seguidos | el primero sale, **el segundo no**; a los 1,25 s vuelve |
+| Chapa del enemigo mirándolo | visible |
+| Chapa **de espaldas a él** | **oculta** |
+| Los tres cofres en partida | `SM_Chest`, 109 / 97 / 71 cm |
+| Aviso de recoger | desde **180 cm**, antes 320 y más |
+
+### El `!` que salía flotando junto al jugador
+
+La chapa es un `UWidgetComponent` en espacio de **pantalla**, y eso se dibuja
+proyectando la posición de mundo del enemigo. **Detrás de la cámara esa
+proyección no significa nada**: el icono aparecía en un sitio cualquiera del
+cuadro, que es lo que se veía pegado al casco del jugador.
+
+`AEnemyBase::ActualizarChapa()` lo decide ahora mirando el producto escalar
+entre la mirada de la cámara y la dirección al enemigo, con un temporizador a
+10 Hz —la visibilidad depende de dónde mira el jugador, no de lo que le pase al
+enemigo, así que no hay evento al que engancharse—. Se apaga al morir.

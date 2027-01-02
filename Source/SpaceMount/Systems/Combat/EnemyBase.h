@@ -170,6 +170,17 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Enemigo", meta = (ClampMin = "0.0", Units = "Centimeters"))
 	float StatusWidgetMaxDistance = 3500.0f;
 
+	/**
+	 * Cada cuanto se comprueba si la chapa debe verse.
+	 *
+	 * Hace falta un reloj y no bastan los eventos: lo que decide si la chapa
+	 * se dibuja donde toca es DONDE esta la camara, y la camara se mueve todo
+	 * el rato sin avisar a nadie. Diez veces por segundo sobra, y no es Tick,
+	 * que es lo que las reglas del proyecto prohiben para logica.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Space Mount|Enemigo", meta = (ClampMin = "0.0", Units = "Seconds"))
+	float StatusWidgetCheckInterval = 0.1f;
+
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Space Mount|Enemigo|Alerta")
 	EEnemyAwareness Awareness = EEnemyAwareness::Tranquilo;
 
@@ -247,6 +258,11 @@ private:
 	 */
 	UFUNCTION()
 	void HandleHealthChanged(float NewHealth, float MaxHealth, float Delta, const UDamageType* DamageType);
+
+	/** Decide si la chapa se dibuja. Ver StatusWidgetCheckInterval. */
+	void ActualizarChapa();
+
+	FTimerHandle ChapaTimer;
 
 	/** Tira la tabla y genera un pickup por entrada que salga. */
 	void DropLoot();

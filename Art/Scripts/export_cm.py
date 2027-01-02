@@ -125,12 +125,12 @@ ACCIONES = [
     ('A_Death_Knees', 'A_Astronaut_DeathKnees'), ('A_Death_Back', 'A_Astronaut_DeathBack'),
     ('A_Death_Slump', 'A_Astronaut_DeathSlump'),
     ('A_AimRifle', 'A_Astronaut_AimRifle'), ('A_AimSMG', 'A_Astronaut_AimSMG'),
-    ('A_AimHeavy', 'A_Astronaut_AimHeavy'),
+    ('A_AimHeavy', 'A_Astronaut_AimHeavy'), ('A_Sprint', 'A_Astronaut_Sprint'),
 ]
 
 # 'poses' exporta solo las guardias por arma, sin la malla: reexportar las 18
 # y el personaje entero para tres acciones nuevas cuesta minutos y no cambia nada.
-SOLO_POSES = ('A_AimRifle', 'A_AimSMG', 'A_AimHeavy')
+SOLO_POSES = ('A_AimRifle', 'A_AimSMG', 'A_AimHeavy', 'A_Sprint')
 
 res = {'curvas_de_posicion_escaladas': curvas,
        'comprobacion_cm': {n: round(arm.data.bones[n].head_local.z, 2)

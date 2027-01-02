@@ -74,52 +74,70 @@ dy = np.cos(T)
 dx = np.sin(T) * np.sin(P)
 dz = np.sin(T) * np.cos(P)
 
-ax, ay, az = np.abs(dx), np.abs(dy), np.abs(dz)
 salida = np.zeros((ALTO, ANCHO, 3), dtype=np.float32)
 
-mascaras = {
-    'px': (ax >= ay) & (ax >= az) & (dx > 0),
-    'nx': (ax >= ay) & (ax >= az) & (dx <= 0),
-    'py': (ay > ax) & (ay >= az) & (dy > 0),
-    'ny': (ay > ax) & (ay >= az) & (dy <= 0),
-    'pz': (az > ax) & (az > ay) & (dz > 0),
-    'nz': (az > ax) & (az > ay) & (dz <= 0),
-}
+# --- muestreo con fundido en las juntas ---------------------------------------
+#
+# Antes cada pixel tomaba UNA cara, la del eje dominante. Medido sobre las doce
+# aristas del cubo, las seis caras de origen NO son continuas entre si: la junta
+# px|nz discrepa 0,038 y px|py 0,024, contra 0,002 de las buenas. Con seleccion
+# dura eso se ve como una V en el cielo al mirar hacia arriba.
+#
+# Y no es que una cara este girada: se probaron las OCHO orientaciones de cada
+# una contra sus vecinas (4 giros x 2 espejos) y rot0 gana en las seis. El salto
+# esta en el contenido. Lo que si se puede es repartirlo: cerca de una arista se
+# mezclan las dos caras, asi que el escalon se convierte en un degradado.
 
-D = np.stack([dx, dy, dz], axis=-1)
+MARGEN = 0.055          # ~3,1 grados de fundido a cada lado de la arista
 
-for clave, m in mascaras.items():
-    if not m.any():
-        continue
-    _, n, r, arriba = CARAS[clave]
-    n = np.array(n, dtype=np.float64)
-    r = np.array(r, dtype=np.float64)
-    a = np.array(arriba, dtype=np.float64)
 
-    d = D[m]
-    ma = np.abs(d @ n)                      # proyeccion sobre el eje mayor
-    ma = np.maximum(ma, 1e-9)
-    sc = (d @ r) / ma
-    tc = (d @ a) / ma
+def suave(t):
+    """1 dentro de la cara, 0,5 justo en la arista, 0 pasado el margen."""
+    x = np.clip((1.0 + MARGEN - t) / (2.0 * MARGEN), 0.0, 1.0)
+    return x * x * (3.0 - 2.0 * x)
 
-    # De [-1, 1] a pixel. El eje vertical de imagen va hacia abajo, de ahi el
-    # 1 - t: sin esto cada cara sale del reves y las juntas no pegan.
+
+def bilineal(img, sc, tc):
+    # A 512 px por cara, el vecino mas proximo deja escalones gruesos en un
+    # panorama de 4096. El 1 - t es porque el eje vertical de imagen va hacia
+    # abajo: sin eso cada cara sale del reves.
     x = np.clip((sc * 0.5 + 0.5) * (LADO - 1), 0, LADO - 1)
     y = np.clip((1.0 - (tc * 0.5 + 0.5)) * (LADO - 1), 0, LADO - 1)
-
-    # Bilineal: a 512 px por cara, el vecino mas proximo deja escalones
-    # gruesos en el panorama de 4096.
     x0 = np.floor(x).astype(np.int32)
     y0 = np.floor(y).astype(np.int32)
     x1 = np.minimum(x0 + 1, LADO - 1)
     y1 = np.minimum(y0 + 1, LADO - 1)
     fx = (x - x0)[:, None]
     fy = (y - y0)[:, None]
+    return (img[y0, x0] * (1 - fx) * (1 - fy) + img[y0, x1] * fx * (1 - fy) +
+            img[y1, x0] * (1 - fx) * fy + img[y1, x1] * fx * fy)
 
-    img = caras[clave]
-    c = (img[y0, x0] * (1 - fx) * (1 - fy) + img[y0, x1] * fx * (1 - fy) +
-         img[y1, x0] * (1 - fx) * fy + img[y1, x1] * fx * fy)
-    salida[m] = c
+
+# Por franjas de filas: las seis caras sobre 8,4 millones de direcciones de
+# golpe no caben comodas en memoria.
+PASO = 128
+for fa in range(0, ALTO, PASO):
+    fb = min(fa + PASO, ALTO)
+    d = np.stack([dx[fa:fb], dy[fa:fb], dz[fa:fb]], axis=-1).reshape(-1, 3)
+    acum = np.zeros((d.shape[0], 3), dtype=np.float64)
+    peso = np.zeros(d.shape[0], dtype=np.float64)
+    for clave, (_, n, r, arriba) in CARAS.items():
+        n = np.array(n, dtype=np.float64)
+        r = np.array(r, dtype=np.float64)
+        a = np.array(arriba, dtype=np.float64)
+        s = d @ n
+        delante = s > 1e-6
+        ss = np.where(delante, s, 1.0)
+        sc = (d @ r) / ss
+        tc = (d @ a) / ss
+        w = np.where(delante, suave(np.abs(sc)) * suave(np.abs(tc)), 0.0)
+        hay = w > 0.0
+        if not hay.any():
+            continue
+        acum[hay] += bilineal(caras[clave], sc[hay], tc[hay]) * w[hay][:, None]
+        peso[hay] += w[hay]
+    salida[fa:fb] = (acum / np.maximum(peso, 1e-9)[:, None]).reshape(
+        fb - fa, ANCHO, 3).astype(np.float32)
 
 base_media = float(salida.mean())
 
