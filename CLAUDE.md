@@ -5582,3 +5582,57 @@ número que no se pinta y nadie sabe por qué.
 La escala va en `SetRenderScale`, no en el tamaño de la fuente: cambiar la
 fuente obliga a Slate a rasterizar un glifo nuevo justo en el fotograma del
 impacto, que es cuando menos conviene.
+
+## El sandbox, por zonas
+
+Todo estaba amontonado alrededor del punto de aparición, con las esferas de
+interacción solapándose unas con otras —en el visor se veía como una maraña de
+círculos rojos— y sin sitio para probar nada por separado. Ahora va repartido a
+lo largo del eje Y, que es el lado largo del suelo (8.000 cm):
+
+| Zona | Y | Qué hay |
+|---|---|---|
+| 1 — Aparición | 0 | las cuatro armas, consumibles y recursos sueltos |
+| 2 — Crafteo | −1.700 | el banco y sus seis materiales en dos filas |
+| 3 — Cofres | −3.300 | las tres cajas, separadas 550 cm |
+| 4 — Campo de tiro | −4.700 a −5.400 | los cinco enemigos, a distancias distintas |
+
+Entre zona y zona hay más de 1.200 cm: lo bastante para que la esfera de una no
+se cuele en la de al lado y para probar un sistema sin que el resto estorbe.
+
+## Las esferas de recogida eran el triple de lo que decían
+
+El radio se guarda **sin escalar** y la esfera que cuenta es radio × escala del
+actor. Con props de escala 1,67 o 1,98 —el vial y el lingote— el mismo número
+producía esferas del doble y del triple, de ahí la maraña.
+
+Ahora se fija el radio de **mundo** a 95 cm dividiendo por la escala de cada
+uno, y las mallas pasan a **sin colisión**: un objeto del suelo se recoge, no se
+empuja, y frenar al personaje al pasar por encima no aporta nada.
+
+| | Antes | Ahora |
+|---|---|---|
+| Radio de mundo | 150 cm | **95 cm** |
+| Colisión de la malla | bloqueaba al peón | **ninguna** |
+| Par de objetos más cercano | se solapaban | **260 cm** |
+
+## La cámara de cadera: más lejos y más centrada
+
+Con el arma en la mano el encuadre ya era el correcto, pero el de cadera dejaba
+al personaje pegado al borde izquierdo y tan cerca que sacar el arma apenas se
+notaba.
+
+| | Antes | Ahora |
+|---|---|---|
+| `TargetArmLength` del brazo | 400 | **460** |
+| `SocketOffset` | (0, 0, 0) | **(0, −18, 28)** |
+
+La Y negativa mueve la cámara a la **izquierda**, así que el personaje se corre
+hacia el centro del cuadro. Va en el Blueprint y no en el componente porque
+`UAimCameraComponent` lee los valores de reposo del `SpringArm` en `BeginPlay`:
+lo que se escriba en C++ lo pisa el Blueprint.
+
+**`BP_Astronaut` no tiene cámara ni brazo**, y por eso no sale en esta tabla. Es
+el `ACharacter` limpio de referencia; el peón que juega es
+`BP_ThirdPersonCharacter`, que es donde hay que mirar cuando la cámara no
+aparece en el panel de componentes.
