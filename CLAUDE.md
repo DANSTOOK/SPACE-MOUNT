@@ -5342,3 +5342,72 @@ el `DirectionalLight`. Hay que usar los dos, cada uno para lo suyo.
 aquí: el `.umap` con los siete suelos repintados referenciaba un material que
 nunca se escribió. Antes de commitear un mapa, comprobar que los assets nuevos
 que referencia existen como fichero.
+
+## La barra rápida son 6 casillas, y dos son solo para armas
+
+La barra eran nueve casillas generales y `AddItem` las llenaba **por orden
+desde la cero**, así que recoger chatarra te ocupaba la primera ranura y el
+arma acababa donde cayera. La barra es lo que empuñas, y lo único que se
+empuña de verdad son armas.
+
+| | Antes | Ahora |
+|---|---|---|
+| `HotbarSize` | 9 | **6** |
+| Ranuras reservadas a armas | — | **2** (las 0 y 1) |
+| Dónde cae lo que recoges | primera casilla libre, o sea la barra | **la mochila**, de la 6 en adelante |
+
+`SlotAcceptsItem(Indice, Item)` es el único sitio que decide, y lo llaman los
+tres caminos por los que un objeto puede entrar en una casilla: `AddItem` (a
+través de `FindFirstEmptySlotFor`), `MoveSlot` y `TransferSlotToIndex`. Con la
+comprobación en un solo sitio no puede pasar que arrastrando cuele lo que al
+recoger se rechaza.
+
+**`MoveSlot` mira los dos sentidos, no uno.** Mover es también intercambiar:
+sin comprobar el ítem que vuelve a la casilla de origen, arrastrar un
+consumible sobre el arma de la ranura 0 lo metería ahí por la puerta de atrás.
+
+**Las ranuras generales de la barra siguen siendo el último recurso.** Si la
+mochila se llena, `FindFirstEmptySlotFor` cae a las casillas 2-5 antes que
+devolver «no cabe»: perder el objeto sería peor que ensuciar la barra. Lo que
+no hace nunca es usar las dos de arma para otra cosa.
+
+Las teclas 7, 8 y 9 ya no hacen nada y no hizo falta tocarlas:
+`SetSelectedHotbarSlot` ya ignoraba los índices fuera de la barra.
+
+| Comprobado en PIE | Resultado |
+|---|---|
+| Tamaño de la barra | **6**, con 2 de arma |
+| Un recurso en la ranura 0 | **rechazado** |
+| El mismo en la ranura 3 | aceptado |
+| Recoger chatarra x5 | cae en la casilla **6**, la mochila |
+| Recoger la primera arma | ranura **0**, y se empuña sola |
+| Recoger la segunda | ranura **1** |
+
+Como el cofre reparte con `AddItem`, lo que sacas de un cofre va también a la
+mochila sin tocar nada más: era el mismo fallo con otra puerta de entrada.
+
+## El aviso de recoger no cambiaba entre objetos amontonados
+
+Con tres montones pegados, el aviso se quedaba clavado en uno aunque mirases a
+otro. No era el widget: era `GetBestInteractable`.
+
+Los tres caían dentro de `AlwaysReachDistance` (150 cm), así que los tres eran
+«preferidos» y **el desempate acababa siendo la distancia**. El más cercano
+ganaba mirases donde mirases.
+
+Ahora hay dos categorías y cada una tiene su propio criterio:
+
+| Categoría | Gana |
+|---|---|
+| Lo que miras (coseno ≥ `ViewDotThreshold`) | el **más centrado en la mira** |
+| Lo que no miras pero tienes al lado | el más cercano |
+
+Un candidato mirado sigue ganando a uno que no lo está, que es lo que ya hacía.
+Lo que cambia es que entre varios mirados decide el ángulo y no la distancia.
+
+| Comprobado en PIE | Resultado |
+|---|---|
+| Mirando al montón a **57 cm** | ese |
+| Mirando al de **124 cm**, más lejos | **ese**, no el cercano |
+
+Que gane el lejano al mirarlo es justo la prueba: antes la distancia mandaba.

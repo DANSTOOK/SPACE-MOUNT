@@ -204,6 +204,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventory|Barra rapida")
 	int32 GetHotbarSize() const { return HotbarSize; }
 
+	/** Cuantas de las ranuras de la barra estan reservadas a armas. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventario")
+	int32 GetWeaponSlots() const { return WeaponSlots; }
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventario")
+	bool IsWeaponSlot(int32 Index) const { return Index >= 0 && Index < WeaponSlots; }
+
+	/** Falso si esa casilla no admite ese item: una ranura de arma con un consumible. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventario")
+	bool SlotAcceptsItem(int32 Index, const UItemDataAsset* Item) const;
+
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Inventory|Barra rapida")
 	int32 GetSelectedHotbarSlot() const { return SelectedHotbarSlot; }
 
@@ -255,7 +266,18 @@ protected:
 private:
 
 	/** Las primeras 9 casillas son la barra rapida, como en la imagen de referencia. */
-	static constexpr int32 HotbarSize = 9;
+	static constexpr int32 HotbarSize = 6;
+
+	/**
+	 * Las dos primeras ranuras de la barra son SOLO para armas.
+	 *
+	 * Antes la barra eran nueve casillas generales y AddItem las llenaba por
+	 * orden: recoger chatarra te ocupaba la ranura 0 y el arma acababa en
+	 * cualquier sitio. La barra es lo que empunas, y lo unico que se empuna de
+	 * verdad son armas, asi que dos plazas reservadas y el resto del acopio a
+	 * la mochila.
+	 */
+	static constexpr int32 WeaponSlots = 2;
 
 	/** Casilla empunada: 0..HotbarSize-1. */
 	UPROPERTY(Transient)
@@ -270,6 +292,14 @@ private:
 	TArray<FInventorySlot> Slots;
 
 	int32 FindFirstEmptySlot() const;
+
+	/**
+	 * La casilla vacia donde DEBE caer este item al recogerlo. Un arma busca
+	 * primero sus dos plazas; todo lo demas empieza en la mochila, para que
+	 * recoger no llene la barra. Solo si no queda nada libre se cae a las
+	 * ranuras generales de la barra, porque perder el objeto seria peor.
+	 */
+	int32 FindFirstEmptySlotFor(const UItemDataAsset* Item) const;
 
 	/** Si Item ya esta en alguna casilla distinta de IgnoreIndex. Para la regla de bUnique. */
 	bool HasItemInstance(const UItemDataAsset* Item, int32 IgnoreIndex) const;

@@ -51,8 +51,8 @@ AActor* UInteractorComponent::GetBestInteractable() const
 	const float NearDistanceSq = AlwaysReachDistance * AlwaysReachDistance;
 
 	AActor* Best = nullptr;
-	float BestDistanceSq = TNumericLimits<float>::Max();
-	bool bBestIsPreferred = false;
+	int32 BestCategoria = -1;
+	float BestPuntuacion = -TNumericLimits<float>::Max();
 
 	for (const TWeakObjectPtr<AActor>& Candidate : Candidates)
 	{
@@ -71,26 +71,33 @@ AActor* UInteractorComponent::GetBestInteractable() const
 		const FVector ToTarget = Actor->GetActorLocation() - EyeLocation;
 		const float DistanceSq = ToTarget.SizeSquared();
 
-		// Se prefiere lo que estas mirando; si estas encima, da igual la vista.
-		const bool bLookedAt = (FVector::DotProduct(ViewDirection, ToTarget.GetSafeNormal()) >= ViewDotThreshold);
-		const bool bPreferred = bLookedAt || (DistanceSq <= NearDistanceSq);
-
-		// Un candidato mirado gana a uno que no lo esta aunque este mas lejos.
-		// Entre iguales decide la distancia, que es lo predecible.
-		if (bPreferred != bBestIsPreferred)
-		{
-			if (!bPreferred)
-			{
-				continue;
-			}
-		}
-		else if (DistanceSq >= BestDistanceSq)
+		const float Dot = FVector::DotProduct(ViewDirection, ToTarget.GetSafeNormal());
+		const bool bLookedAt = (Dot >= ViewDotThreshold);
+		const bool bCerca = (DistanceSq <= NearDistanceSq);
+		if (!bLookedAt && !bCerca)
 		{
 			continue;
 		}
 
-		BestDistanceSq = DistanceSq;
-		bBestIsPreferred = bPreferred;
+		// Con tres montones amontonados los tres caian dentro de
+		// AlwaysReachDistance, asi que los tres eran "preferidos" y el desempate
+		// acababa siendo la DISTANCIA: el aviso se quedaba clavado en el mas
+		// cercano mirases donde mirases. Ahora, entre los que miras gana el mas
+		// centrado en la mira, y la distancia solo decide entre los que no miras.
+		const int32 Categoria = bLookedAt ? 1 : 0;
+		const float Puntuacion = bLookedAt ? Dot : -DistanceSq;
+
+		if (Categoria < BestCategoria)
+		{
+			continue;
+		}
+		if (Categoria == BestCategoria && Puntuacion <= BestPuntuacion)
+		{
+			continue;
+		}
+
+		BestCategoria = Categoria;
+		BestPuntuacion = Puntuacion;
 		Best = Actor;
 	}
 

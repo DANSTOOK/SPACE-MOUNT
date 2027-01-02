@@ -33,6 +33,58 @@ void UInventoryComponent::BeginPlay()
 		}
 	}
 }
+bool UInventoryComponent::SlotAcceptsItem(int32 Index, const UItemDataAsset* Item) const
+{
+	if (!Slots.IsValidIndex(Index))
+	{
+		return false;
+	}
+	if (Item == nullptr)
+	{
+		return true;
+	}
+	// Las ranuras de arma solo admiten armas. Al reves no: un arma puede estar
+	// en cualquier casilla de la mochila, que es donde acaba la segunda pistola.
+	if (IsWeaponSlot(Index))
+	{
+		return Item->ItemType == EItemType::Weapon;
+	}
+	return true;
+}
+
+int32 UInventoryComponent::FindFirstEmptySlotFor(const UItemDataAsset* Item) const
+{
+	const bool bEsArma = (Item != nullptr && Item->ItemType == EItemType::Weapon);
+	if (bEsArma)
+	{
+		for (int32 Index = 0; Index < FMath::Min(WeaponSlots, Slots.Num()); ++Index)
+		{
+			if (Slots[Index].IsEmpty())
+			{
+				return Index;
+			}
+		}
+	}
+	// La mochila: todo lo que se recoge empieza aqui, no en la barra.
+	for (int32 Index = HotbarSize; Index < Slots.Num(); ++Index)
+	{
+		if (Slots[Index].IsEmpty())
+		{
+			return Index;
+		}
+	}
+	// Ultimo recurso: las ranuras generales de la barra. Llenarlas es peor que
+	// dejar el objeto en el suelo solo si hay alternativa, y aqui ya no la hay.
+	for (int32 Index = WeaponSlots; Index < FMath::Min(HotbarSize, Slots.Num()); ++Index)
+	{
+		if (Slots[Index].IsEmpty() && SlotAcceptsItem(Index, Item))
+		{
+			return Index;
+		}
+	}
+	return INDEX_NONE;
+}
+
 int32 UInventoryComponent::FindFirstEmptySlot() const
 {
 	for (int32 Index = 0; Index < Slots.Num(); ++Index)
@@ -126,7 +178,7 @@ int32 UInventoryComponent::AddItem(UItemDataAsset* Item, int32 Amount)
 	int32 PrimeraCasillaNueva = INDEX_NONE;
 	while (Remaining > 0)
 	{
-		const int32 EmptyIndex = FindFirstEmptySlot();
+		const int32 EmptyIndex = FindFirstEmptySlotFor(Item);
 		if (EmptyIndex == INDEX_NONE)
 		{
 			break;
@@ -306,6 +358,15 @@ bool UInventoryComponent::MoveSlot(int32 FromIndex, int32 ToIndex)
 	}
 
 	if (!Slots.IsValidIndex(FromIndex) || !Slots.IsValidIndex(ToIndex) || Slots[FromIndex].IsEmpty())
+	{
+		return false;
+	}
+
+	// Una ranura de arma no acepta un consumible, y mover es tambien
+	// intercambiar: hay que mirar los dos sentidos o el intercambio colaria por
+	// la puerta de atras lo que el movimiento directo rechaza.
+	if (!SlotAcceptsItem(ToIndex, Slots[FromIndex].Item)
+		|| (!Slots[ToIndex].IsEmpty() && !SlotAcceptsItem(FromIndex, Slots[ToIndex].Item)))
 	{
 		return false;
 	}
@@ -583,6 +644,11 @@ int32 UInventoryComponent::TransferSlotToIndex(UInventoryComponent* Target, int3
 		return 0;
 	}
 
+	if (!Target->SlotAcceptsItem(TargetIndex, Item))
+	{
+		return 0;
+	}
+
 	const int32 MaxStack = FMath::Max(1, Item->MaxStack);
 	const int32 Wanted = (Amount < 0) ? Source.Quantity : FMath::Min(Amount, Source.Quantity);
 	if (Wanted <= 0)
@@ -604,6 +670,12 @@ int32 UInventoryComponent::TransferSlotToIndex(UInventoryComponent* Target, int3
 			return 0;
 		}
 		if (Dest.Item->bUnique && HasItemInstance(Dest.Item, SlotIndex))
+		{
+			return 0;
+		}
+
+		// El que viene de vuelta tiene que caber en la casilla de origen.
+		if (!SlotAcceptsItem(SlotIndex, Dest.Item))
 		{
 			return 0;
 		}
