@@ -5292,3 +5292,53 @@ cielo que se ve.
   demasiado claro para la Luna.
 - **El aviso de «conjunto de transmisión de textura supera el presupuesto»**
   sale en pantalla en PIE, y es de las texturas del pack.
+
+## El suelo de regolito y las tres armas en el botín
+
+### El terreno era el material gris por defecto del motor
+
+Los siete `Floor*` del sandbox son cubos con **`BasicShapeMaterial`**, el
+material blanco de `/Engine/BasicShapes`. Eso es lo que llevaba tandas
+saliendo «blanco quemado» en cada captura. Ahora llevan `M_Regolito`
+(`Environment/Terrain/`), con color base **0,075** y rugosidad 0,93.
+
+**Bajar el albedo no bastó: el suelo salía rosa.** Con la luz de cielo leyendo
+el cubemap de nebulosa, el relleno ambiente es magenta y tiñe el regolito. Se
+corrige en la luz, no en el material: `light_color` neutro (205, 210, 225) e
+intensidad de 3,2 a **1,1**, con el sol subiendo de 7,0 a **9,0** para que
+mande él. El cielo se sigue viendo magenta porque lo pinta el domo; lo que deja
+de ser magenta es la luz que cae sobre el terreno.
+
+### Las tres armas nuevas ya se consiguen jugando
+
+Estaban solo como pickups delante del punto de aparición, que es justo el fallo
+que este documento ya tenía escrito: *una funcionalidad no está probada hasta
+que se puede alcanzar jugando*.
+
+| Arma | De dónde sale | Probabilidad |
+|---|---|---|
+| Carabina Krahe | `Cofre_Taller` | **1,0** |
+| Avispa MK-II | `Cofre_Aleatorio` | **1,0** |
+| Disgregador de plasma | botín de `BP_Enemy_Dummy` | **0,2** |
+
+Las dos de cofre van a probabilidad 1 para que se encuentren seguro; la pesada
+es un botín raro, que es lo que le pega.
+
+### Dos trampas de Python que costaron una tanda entera
+
+**`EditorAssetLibrary.save_asset(ruta)` devolvió sin error y NO escribió el
+fichero.** `M_Regolito` existía en el editor, el nivel lo referenciaba y en
+disco no había ni la carpeta; `BP_Enemy_Dummy` se quedó con la fecha de tres
+horas antes. Lo que sí escribe es **`save_loaded_asset(objeto)`**. Comprobado
+con `os.path.getmtime`, no con el booleano que devuelve el guardado: es la
+regla de siempre del proyecto, el `true` no es la comprobación.
+
+**Ningún listado de actores los ve todos.** `EditorActorSubsystem.get_all_level_actors()`
+devolvió 38 actores y encontró los suelos y los cofres; `GameplayStatics.get_all_actors_of_class`
+devolvió 45 y no casó ninguna etiqueta, pero es el único que ve el `SkyLight` y
+el `DirectionalLight`. Hay que usar los dos, cada uno para lo suyo.
+
+**Y un nivel guardado puede apuntar a un asset que no está en disco.** Pasó
+aquí: el `.umap` con los siete suelos repintados referenciaba un material que
+nunca se escribió. Antes de commitear un mapa, comprobar que los assets nuevos
+que referencia existen como fichero.
