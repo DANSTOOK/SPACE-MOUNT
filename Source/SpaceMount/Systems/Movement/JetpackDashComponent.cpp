@@ -2,13 +2,29 @@
 
 #include "JetpackDashComponent.h"
 
+#include "Systems/Combat/AimCameraComponent.h"
+
+#include "Components/PointLightComponent.h"
+#include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
+#include "TimerManager.h"
 
 UJetpackDashComponent::UJetpackDashComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+
+	// El fogonazo se crea aqui y no al esquivar: generar componentes en
+	// caliente cuesta, y una luz apagada no pinta nada. Es el mismo patron que
+	// usa AWeaponBase con las luces del disparo.
+	Fogonazo = CreateDefaultSubobject<UPointLightComponent>(TEXT("FogonazoMochila"));
+	if (Fogonazo != nullptr)
+	{
+		Fogonazo->SetVisibility(false);
+		Fogonazo->SetCastShadows(false);
+		Fogonazo->bUseInverseSquaredFalloff = false;
+	}
 }
 
 void UJetpackDashComponent::BeginPlay()
@@ -18,6 +34,16 @@ void UJetpackDashComponent::BeginPlay()
 	// Un BeginPlay puede correr dos veces sobre el mismo actor, y AddDynamic
 	// sobre un delegado ya atado no avisa: para el editor en seco. Es el
 	// ensure que tumbaba este proyecto, asi que se pregunta antes.
+	if (Fogonazo != nullptr && GetOwner() != nullptr && GetOwner()->GetRootComponent() != nullptr)
+	{
+		Fogonazo->AttachToComponent(GetOwner()->GetRootComponent(), FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		Fogonazo->SetRelativeLocation(FlashOffset);
+		Fogonazo->SetLightColor(FlashColor);
+		Fogonazo->SetAttenuationRadius(FlashRadius);
+		Fogonazo->SetIntensity(0.0f);
+		Fogonazo->SetVisibility(false);
+	}
+
 	if (ACharacter* const Personaje = DuenyoPersonaje())
 	{
 		if (!Personaje->LandedDelegate.IsAlreadyBound(this, &UJetpackDashComponent::AlAterrizar))
@@ -137,6 +163,50 @@ bool UJetpackDashComponent::TryDash()
 	UltimoDash = GetWorld() != nullptr ? GetWorld()->GetTimeSeconds() : 0.0f;
 	++DashesGastados;
 
+	// Sin aviso, la esquiva se siente como un empujon raro: el personaje se
+	// mueve y nada dice por que. Las dos senyales no tocan la fisica.
+	if (UAimCameraComponent* const Camara = GetOwner()->FindComponentByClass<UAimCameraComponent>())
+	{
+		if (CameraKick > 0.0f)
+		{
+			Camara->Golpe(CameraKick);
+		}
+	}
+
+	if (Fogonazo != nullptr)
+	{
+		Fogonazo->SetIntensity(FlashIntensity);
+		Fogonazo->SetVisibility(true);
+	}
+
+	if (UWorld* const Mundo = GetWorld())
+	{
+		Mundo->GetTimerManager().SetTimer(RelojImpulso, this, &UJetpackDashComponent::AcabarImpulso, DashDuration, false);
+	}
+
 	OnDashed.Broadcast(Hacia);
 	return true;
+}
+
+void UJetpackDashComponent::AcabarImpulso()
+{
+	if (Fogonazo != nullptr)
+	{
+		Fogonazo->SetIntensity(0.0f);
+		Fogonazo->SetVisibility(false);
+	}
+
+	ACharacter* const Personaje = DuenyoPersonaje();
+	UCharacterMovementComponent* const Mov = Personaje != nullptr ? Personaje->GetCharacterMovement() : nullptr;
+	if (Mov == nullptr)
+	{
+		return;
+	}
+
+	// Solo la horizontal. Recortar tambien la vertical seria frenar la caida,
+	// y el jugador leeria eso como que la gravedad cambia al esquivar.
+	FVector V = Mov->Velocity;
+	V.X *= DashEndSpeedFraction;
+	V.Y *= DashEndSpeedFraction;
+	Mov->Velocity = V;
 }

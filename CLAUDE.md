@@ -5078,3 +5078,96 @@ calor** — de la Avispa salió **una** de trece.
 - **Una chapa de enemigo salió enorme en la captura**, arriba a la izquierda.
   El widget va en espacio de pantalla y no tiene tope de tamaño, así que un
   enemigo muy cerca la dibuja gigante. Queda por confirmar y acotar.
+
+## La esquiva era un vuelo de veinte metros
+
+Reportado como «el dash esta muy exagerado, con la gravedad te saca volando».
+Los dos numeros lo confirman antes de tocar nada:
+
+| Impulso vertical | Segundos extra en el aire en la Luna |
+|---|---|
+| 220 cm/s | `2·220/162` = **2,7 s** |
+
+Y 1100 cm/s de lateral durante ese tiempo son **23,8 m** si esquivas al
+despegar. No es una esquiva, es un planeo.
+
+### La causa de fondo: nadie frena el impulso
+
+`LaunchCharacter` suelta una velocidad y ya está. En la Tierra el rozamiento y
+el control aéreo la disipan; en la Luna no hay aire y `AirControl` es 0,15, así
+que esa velocidad **se conserva hasta tocar suelo**. Por eso bajar el número a
+secas no arregla nada: solo cambia cuántos metros vuelas.
+
+La esquiva es ahora una **ráfaga con corte**. El impulso sigue siendo alto —es
+lo que la hace sentirse seca— pero a `DashDuration` se recorta la horizontal a
+`DashEndSpeedFraction`. Va por temporizador, no por Tick.
+
+| Propiedad | Antes | Ahora |
+|---|---|---|
+| `DashImpulse` | 1100 | **900** |
+| `DashUpImpulse` | 220 | **0** |
+| `DashDuration` | — | **0,22 s** |
+| `DashEndSpeedFraction` | — | **0,15** |
+| `DashCooldown` | 1,1 s | 0,9 s |
+
+**El corte es solo horizontal.** Recortar también la vertical sería frenar la
+caída, y el jugador leería eso como que la gravedad cambia al esquivar.
+
+Medido en PIE con un salto de verdad y la esquiva en el ápice:
+
+| | Resultado |
+|---|---|
+| Altura del ápice | **91,2 cm** (la teoría lunar da 94,5) |
+| Velocidad horizontal a 0,02 / 0,15 / 0,22 s | **900 / 900 / 900** |
+| A partir de 0,28 s | **135**, el 15 % exacto |
+| Recorrido total | **3,38 m** |
+| Tiempo hasta el suelo | **1,18 s** |
+
+### El aviso: golpe de cámara y fogonazo
+
+Sin señal, la esquiva se siente como un empujón raro: el personaje se mueve y
+nada dice por qué. Las dos señales **no tocan la física**:
+
+- `UAimCameraComponent::Golpe(CameraKick)`, el mismo que ya usaba el disparo.
+- Un `UPointLightComponent` cian a la espalda (`FlashOffset`), que se enciende
+  al esquivar y lo apaga el mismo temporizador que corta la ráfaga.
+
+La luz se crea en el constructor y nace apagada, como las del disparo de
+`AWeaponBase`: generar componentes en caliente cuesta, y una luz apagada no
+pinta nada.
+
+## Los números de daño salían en espejo
+
+`bMediaVuelta` existía justamente como «interruptor para corregirlo si sale del
+revés», y estaba en **`true`**. La cara legible del `UTextRenderComponent` es la
+contraria a la que supone el código, así que con la media vuelta puesta el
+número se leía reflejado. Puesto a **`false`** en `BP_DamageNumber` —un
+Blueprint, así que no hace falta recompilar— y comprobado en captura: un **62**
+en ámbar, legible.
+
+**El giro sí existía.** Conviene no repetir el diagnóstico fácil de «nadie los
+mira a la cámara»: `ADamageNumberActor::MirarCamara()` corre en `BeginPlay` y en
+cada `Tick`. Lo que estaba mal era el signo, no la ausencia.
+
+### Cómo medir algo que dura menos que una llamada MCP
+
+PIE **se cierra solo a los 25 s**, antes de que llegue la siguiente llamada del
+servidor, así que el patrón de «arranco PIE en una llamada y mido en la
+siguiente» dejó de funcionar. La salida es medir **desde dentro del tick del
+editor**: `unreal.register_slate_post_tick_callback(fn)` con una máquina de
+fases y el resultado escrito a un JSON del scratchpad, que luego se lee con
+`cat`.
+
+Tres trampas de ese camino, las tres mudas:
+
+- **Una excepción dentro del callback no sale por ningún sitio.** El primer
+  intento se quedó «agotado en fase 1» sin más; envolviendo el paso en un
+  `try/except` que guarda el `traceback` apareció la causa real:
+  **`World.get_time_seconds()` no existe**, es `GameplayStatics.get_time_seconds(w)`.
+- **`LaunchCharacter` e `IsFalling` en el mismo fotograma se contradicen**: el
+  modo de movimiento no cambia hasta la siguiente actualización, así que hay
+  que saltar de verdad y esperar al ápice, o poner `MOVE_FALLING` a mano.
+- **Colocar un blanco «delante de la cámara» lo mete bajo tierra** si la cámara
+  mira hacia abajo: con `pitch −10°`, 750 cm de rayo dejaron al enemigo a
+  z = −133 y el disparo dio al terreno. Hay que poner el cabeceo a cero y dejar
+  un tic para que el brazo de cámara siga al control.
