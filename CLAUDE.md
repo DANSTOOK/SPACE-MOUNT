@@ -5789,3 +5789,216 @@ sentido— para que la animación pueda elegir clip.
   es remota: el clic en segundo plano se rechaza y la captura de pantalla
   completa devuelve 0×0. Lo que sí está comprobado es que marcar ya no dispara
   ningún `ClearChildren`, que era la causa.
+
+## Locomoción direccional: andar de lado y hacia atrás
+
+Con el arma fuera el cuerpo queda clavado a la cámara, así que andar a la
+izquierda deja de ser andar: es desplazarse de lado. Con el ciclo de andar de
+frente puesto, el personaje patinaba en diagonal.
+
+`A_Astronaut_StrafeL`, `_StrafeR` y `_WalkBack` (1,333 s, el mismo ciclo que
+`A_Walk`) salen de `Art/Scripts/locomocion_direccional.py`. **No se animan de
+cero: salen de `A_Walk` escalando y desfasando sus curvas**, que es lo que el
+proyecto ya hizo con `A_Sprint`. Así el ritmo y el cierre del ciclo se
+conservan por construcción.
+
+- **De lado**: la zancada fore-aft se recorta al 35 % y aparece una apertura
+  lateral — un seno en oposición entre las dos piernas, que es literalmente lo
+  que es un paso lateral. El torso se inclina hacia donde vas.
+- **Hacia atrás**: no es andar al revés reproducido, es el mismo ritmo con la
+  pierna alcanzando por **detrás**. Eso es negar el balanceo alrededor de su
+  media, lo que deja el doblez de rodilla intacto — una rodilla siempre dobla
+  hacia el mismo lado. El torso se echa atrás.
+
+### Los ejes se midieron otra vez, y menos mal
+
+Rotando el muslo 25° en cada eje y viendo adónde va la rodilla:
+
+| Eje de `thigh_l` | La rodilla se mueve (cm) |
+|---|---|
+| X | (−0,2, **−19,3**, 5,2) → hacia delante: es la **flexión** |
+| Y | (0, 0, 0) → el eje longitudinal, no mueve nada |
+| Z | (**+19,3**, 0,2, 4,9) → lateral: es la **abducción** |
+
+Confirma lo que ya estaba escrito para la flexión y añade la abducción, que no
+lo estaba.
+
+### El bug que no dio error: el desplazamiento se sumaba 32 veces
+
+`A_WalkBack` salió con **128° de desajuste** entre el último fotograma y el
+primero, o sea un tirón en cada vuelta. La causa:
+
+```python
+fc = cb.fcurves.find(dp, index=0) or cb.fcurves.new(dp, index=0)
+for f in range(ini, fin + 1):
+    v = fc.evaluate(f)           # <-- lee la clave que se acaba de escribir
+    fc.keyframe_points.insert(f, v + offset)
+```
+
+`fc.evaluate(f)` sobre una curva **que se está construyendo** devuelve la
+última clave escrita, así que el desplazamiento se acumula: 32 × 4° = 128°.
+Se arregla tomando una foto de los valores **antes** de escribir nada.
+
+`A_StrafeL` no lo sufrió por casualidad —su curva se sembraba antes con un
+seno de amplitud cero—, que es justo lo que hace peligroso este fallo: aparece
+en una de tres y parece aleatorio.
+
+Comprobado en los tres: **0,000° de desajuste** entre el fotograma 33 y el 1.
+
+**Y ojo con la clave de cierre.** `A_Walk` ya cierra en el 33 desde la tanda
+del ciclo de carrera; añadir otra en el 34 sostendría la pose dos fotogramas
+en cada vuelta, que es exactamente el fallo que tuvo `A_JumpLoop`.
+
+### Quién elige el estado
+
+`Direccion` es el ángulo entre hacia dónde mira el cuerpo y hacia dónde anda,
+de −180 a 180, escrito cada fotograma con **`CalculateDirection`** del motor.
+Calcularlo a mano con dos productos escalares y un `atan2` es pedir un signo
+cambiado, y en este proyecto eso ya costó una tanda entera con el braceo.
+
+| `Direccion` | Estado |
+|---|---|
+| \|d\| < 45 | `Moving` (el BlendSpace de siempre) |
+| 55 … 130 | `StrafeR` |
+| −55 … −130 | `StrafeL` |
+| \|d\| > 130 | `MovingBack` |
+
+Los umbrales de entrada y de salida **no son los mismos** (55 para entrar, 45
+para salir): sin esa histéresis, una dirección que oscile alrededor del umbral
+hace entrar y salir del estado continuamente, que es el mismo parpadeo por el
+que andar y correr se juntaron en un BlendSpace.
+
+`Sprint` se cierra a `|Direccion| < 50`: correr de lado con el clip de correr
+de frente no tiene sentido, así que cae a `Moving` y de ahí al strafe.
+
+| Medido en PIE a 300 cm/s | `Direccion` |
+|---|---|
+| Andando a la derecha | **90,0** |
+| Andando a la izquierda | **−90,0** |
+| Andando hacia atrás | **−180,0** |
+
+## Mantener para abrir, como en Fortnite
+
+Una pulsación suelta abría el cofre al pasar por encima sin querer. Ahora
+`UInteractorComponent` tiene `StartHold` / `CancelHold` / `GetHoldProgress`, y
+la **E** mantiene medio segundo sobre lo que abre panel.
+
+**Sólo los que abren panel piden mantener.** Se pregunta por
+`IInteractableInterface::OpensPanel`, no por la clase, así que un dron o una
+terminal nuevos entran sin tocar nada. Un montón del suelo se sigue cogiendo
+al pulsar: mantener medio segundo por cada objeto que recoges sería un
+castigo, mientras que abrir un cofre sin querer sí molesta.
+
+El aro va por **temporizador repetido a 30 Hz**, no por Tick. Dos guardas que
+importan:
+
+- **Si el objetivo cambia o se va mientras mantienes, el aro se cae.**
+  Completar sobre otra cosa de la que empezaste sería una sorpresa.
+- **Primero se apaga el aro y después se interactúa.** Abrir el panel emite
+  eventos de UI, y el aro tiene que estar ya fuera cuando lleguen.
+
+El `Completed` de la tecla cancela **sin condición**: si sueltas con el panel
+ya abierto no hay aro que cancelar y no pasa nada, pero dejarlo fuera dejaría
+el aro pegado en pantalla si el objetivo desaparece mientras mantienes.
+
+El aro se pinta con `M_UI_Reloj` centrado bajo la mira — donde lo pone
+Fortnite, porque se mira al cofre y no al HUD.
+
+| Comprobado en PIE | Resultado |
+|---|---|
+| Objetivo delante | `BP_StorageContainer_C_2` |
+| `StartHold` | devuelve **false**: no resuelve al pulsar, empieza a mantener |
+| `IsHolding` justo después | **cierto** |
+| Al acabar | deja de mantener y **el cofre se abre** (ratón libre, panel en pantalla) |
+
+**Y una trampa de medida que ya había mordido antes**: `GetBestInteractable`
+usa `GetActorEyesViewPoint`, que en un peón poseído devuelve la rotación del
+**controlador**. Girar el actor no basta — el primer intento no encontró
+ningún objetivo estando pegado al cofre. Hay que usar `SetControlRotation`.
+
+## El reloj del enemigo, y dos barras más en el HUD
+
+**La barra de sospecha del enemigo era recta, y una barra recta no dice «te
+está localizando».** Lo que hay que comunicar es tiempo, y eso lo dice un
+círculo llenándose. `M_UI_Reloj` es un material de interfaz que lo pinta con
+un parámetro `Fraccion`, así que el llenado es continuo y no por pasos:
+
+- El ángulo sale de `Arctangent2` sobre el UV centrado, normalizado a 0..1.
+- Es una **corona, no un disco**: un disco lleno taparía al enemigo.
+- El color interpola de ámbar a rojo con la propia fracción.
+
+Con el aro lleno el reloj **se oculta**: el `!` ya lo dice, y dejarlo puesto
+sería un círculo fijo sobre cada enemigo durante todo el combate.
+
+El MID se pide con `Image.GetDynamicMaterial` y no se guarda en ninguna
+variable: el propio `UImage` lo crea una vez y lo cachea.
+
+Y en el HUD, bajo la barra de vida, dos barras finas de 7 px: **`BarraDash`**
+(ámbar, el enfriado de la esquiva) y **`BarraJet`** (cian, el combustible).
+Van ahí y no en una esquina propia porque son del personaje, como la vida: el
+jugador ya mira ese rincón.
+
+**Hace falta un `SizeBox` por barra.** Un `ProgressBar` no tiene altura
+propia: la saca del estilo, y sin eso saldrían igual de gruesas que la de
+vida.
+
+Las dos se mueven en el Tick del HUD, no por delegado, y es a propósito: el
+enfriado y el depósito **bajan de forma continua**, así que un evento sólo
+avisaría al empezar y al acabar y se verían saltar de vacío a lleno. Es el
+mismo criterio que el medidor de calor.
+
+## Los objetos del suelo, homologados
+
+Iban de 24 a 75 cm: un lingote al lado de un vial rompía la lectura. No se
+igualan —un lingote SÍ tiene que verse mayor que un vial— sino que se
+**comprime el rango con una potencia**:
+
+```
+tamaño_final = 26 · (lado / 26) ^ 0,35
+```
+
+| | Antes | Ahora |
+|---|---|---|
+| Menor / mayor en el suelo | 23,9 / **75,2 cm** | 21,5 / **37,7 cm** |
+| Veces de diferencia | **3,1×** | **1,8×** |
+| Carabina Krahe | 75,2 cm | **37,7 cm** |
+
+Las armas bajan de verdad —la carabina a la mitad— y siguen siendo las piezas
+mayores, que es lo que se pedía.
+
+## Cinco trampas nuevas de la API de Python
+
+| Lo que NO funciona | Qué hacer |
+|---|---|
+| `wbe.get_widgets(bp)` como lista | es un `UMGWidgetTreeInfo`: el array es `.widgets`, y cada entrada tiene `.widget`, `.widget_name` y `.parent` |
+| `wbe.create_and_add_widget(...)` como widget | devuelve la **ficha**, no el widget: hay que coger `.widget` o todo lo que se le escriba falla con «Failed to find property» |
+| `EdGraphPinType.set_editor_property('pin_category', …)` | no se escribe: copiar el tipo de una variable que ya exista con `get_member_variable_type` |
+| `BEL.add_member_variable(bp, nombre, tipo, valor)` | sólo acepta **tres** argumentos |
+| `AnimBlueprint.new_variables` | no está expuesta: comprobar la variable leyéndola del CDO |
+
+Y una vieja que vuelve a morder: **el `<` y el `>` del DSL llegan escapados
+como `&lt;` y `&gt;` en el resultado de `Read`**. Si se copian tal cual al
+`oldString` de un `Edit`, el ancla no se encuentra — y el fallo invalida la
+sesión de lectura, así que hay que releer antes de reintentar.
+
+## Lo que esta tanda deja abierto
+
+- **El aro a medio llenar no se ha visto.** Que empieza a mantener y que al
+  acabar el cofre se abre está medido; los valores intermedios salieron en 0
+  porque el editor en segundo plano tickea mucho más despacio que el
+  temporizador del juego, así que las muestras cayeron ya terminadas.
+- **`A_Dash` y `A_Reload` están importadas y no las reproduce nadie.** Hacen
+  falta dos llamadas a `PlaySlotAnimationAsDynamicMontage` — `A_Dash` a cuerpo
+  entero desde `OnDashed`, `A_Reload` en el slot `UpperBody` desde
+  `OnReloadChanged`. Los clips cierran a delta cero, así que entran y salen
+  sin salto.
+- **No hay clip de dash por sentido.** `EDashDirection` llega al Blueprint y
+  `A_Dash` es uno solo.
+- **Las tres nuevas de locomoción no se han jugado.** `Direccion` da 90, −90 y
+  −180 exactos y las transiciones están escritas, pero nadie ha andado de lado
+  con el teclado para ver si el pie patina.
+- **La mochila sigue sin ser una pieza aparte.** Los propulsores visibles que
+  pediste piden separarla de la malla del cuerpo en Blender, como el casco.
+- **El panel de stats de armas sigue sin existir como ventana.** `FWeaponStats`,
+  `GetStatsOfClass` y `ApplyStatsToClass` están en C++ y listos; falta el
+  Editor Utility Widget que los llame.

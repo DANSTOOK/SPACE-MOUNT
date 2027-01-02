@@ -126,6 +126,9 @@ ACCIONES = [
     ('A_Death_Slump', 'A_Astronaut_DeathSlump'),
     ('A_AimRifle', 'A_Astronaut_AimRifle'), ('A_AimSMG', 'A_Astronaut_AimSMG'),
     ('A_AimHeavy', 'A_Astronaut_AimHeavy'), ('A_Sprint', 'A_Astronaut_Sprint'),
+    ('A_StrafeL', 'A_Astronaut_StrafeL'), ('A_StrafeR', 'A_Astronaut_StrafeR'),
+    ('A_WalkBack', 'A_Astronaut_WalkBack'), ('A_Dash', 'A_Astronaut_Dash'),
+    ('A_Reload', 'A_Astronaut_Reload'),
 ]
 
 # 'poses' exporta solo las guardias por arma, sin la malla: reexportar las 18
@@ -137,7 +140,9 @@ SOLO_GUARDIA = ('A_Aim', 'A_Draw', 'A_Holster')
 SOLO_SPRINT = ('A_Sprint',)
 # 'manos' reexporta las cuatro guardias tras cerrar los dedos sobre el arma.
 SOLO_MANOS = ('A_Aim', 'A_AimRifle', 'A_AimSMG', 'A_AimHeavy')
-SIN_MALLA = ('poses', 'guardia', 'sprint', 'manos')
+# 'direccional' exporta solo lo nuevo: andar de lado y atras, el dash y la recarga.
+SOLO_DIRECCIONAL = ('A_StrafeL', 'A_StrafeR', 'A_WalkBack', 'A_Dash', 'A_Reload')
+SIN_MALLA = ('poses', 'guardia', 'sprint', 'manos', 'direccional')
 
 res = {'curvas_de_posicion_escaladas': curvas,
        'comprobacion_cm': {n: round(arm.data.bones[n].head_local.z, 2)
@@ -153,6 +158,8 @@ if MODO != 'malla':
         if MODO == 'sprint' and accion not in SOLO_SPRINT:
             continue
         if MODO == 'manos' and accion not in SOLO_MANOS:
+            continue
+        if MODO == 'direccional' and accion not in SOLO_DIRECCIONAL:
             continue
         if accion not in bpy.data.actions:
             res[fichero] = 'FALTA LA ACCION'

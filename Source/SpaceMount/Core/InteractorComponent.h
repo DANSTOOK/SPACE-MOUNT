@@ -10,6 +10,15 @@
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnInteractableChanged, AActor*, NewTarget, const FText&, Prompt);
 
 /**
+ * El aro de "mantener para abrir" se esta llenando, o se ha soltado.
+ *
+ * Fraccion va de 0 a 1 y llega varias veces por segundo mientras se mantiene;
+ * al soltar o al completarse llega una ultima vez con bManteniendo en falso,
+ * para que la UI no tenga que adivinar cuando apagar el aro.
+ */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnHoldChanged, bool, bManteniendo, float, Fraccion);
+
+/**
  * Lado del jugador en el sistema de interaccion. Mantiene la lista de actores
  * interactuables cercanos y resuelve cual es el objetivo activo.
  *
@@ -43,6 +52,44 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Space Mount|Interaction")
 	bool TryInteract();
 
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Interaction|Events")
+	FOnHoldChanged OnHoldChanged;
+
+	/**
+	 * Empieza a mantener sobre el objetivo actual.
+	 *
+	 * Solo los que abren panel —cofres, banco— piden mantener; un monton del
+	 * suelo se coge al pulsar. Es la regla de Fortnite y es la correcta:
+	 * mantener medio segundo por cada objeto que recoges seria un castigo,
+	 * mientras que abrir un cofre sin querer al pasar por encima si molesta.
+	 *
+	 * Devuelve true si la interaccion ya se ha resuelto en esta misma llamada,
+	 * o sea cuando el objetivo no pedia mantener.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Interaction")
+	bool StartHold();
+
+	/** Suelta. Si el aro no habia llegado al final, no pasa nada. */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Interaction")
+	void CancelHold();
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Interaction")
+	bool IsHolding() const { return bManteniendo; }
+
+	/** Lo lleno que esta el aro, de 0 a 1. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Interaction")
+	float GetHoldProgress() const { return HoldProgress; }
+
+	/**
+	 * Lo que cuesta abrir un contenedor manteniendo, en segundos.
+	 *
+	 * 0 lo apaga y devuelve el comportamiento de pulsar. Medio segundo es lo
+	 * que usan los del genero: se nota que es deliberado sin que llegue a
+	 * sentirse lento.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Interaction", meta = (ClampMin = "0.0", Units = "Seconds"))
+	float HoldSeconds = 0.5f;
+
 protected:
 	/**
 	 * Coseno minimo entre la vista y el candidato para considerar que lo estas
@@ -68,4 +115,21 @@ private:
 	TWeakObjectPtr<AActor> LastBroadcastTarget;
 
 	void PruneAndBroadcast();
+
+	/** Un paso del aro. Va por temporizador repetido, no por Tick. */
+	UFUNCTION()
+	void PasoMantener();
+
+	/** Sobre quien se esta manteniendo: si cambia, el aro se cae. */
+	UPROPERTY(Transient)
+	TWeakObjectPtr<AActor> ObjetivoMantenido;
+
+	bool bManteniendo = false;
+
+	float HoldProgress = 0.0f;
+
+	/** Cada cuanto avanza el aro. 30 Hz basta para que se vea continuo. */
+	static constexpr float PasoMantenerSegundos = 0.033f;
+
+	FTimerHandle RelojMantener;
 };

@@ -3,6 +3,8 @@
 #include "Core/InteractorComponent.h"
 #include "Core/InteractableInterface.h"
 #include "GameFramework/Actor.h"
+#include "TimerManager.h"
+#include "Engine/World.h"
 
 UInteractorComponent::UInteractorComponent()
 {
@@ -118,6 +120,84 @@ bool UInteractorComponent::TryInteract()
 	PruneAndBroadcast();
 
 	return bHandled;
+}
+
+bool UInteractorComponent::StartHold()
+{
+	AActor* Target = GetBestInteractable();
+	if (Target == nullptr)
+	{
+		return false;
+	}
+
+	// Quien no abre panel no se mantiene: se coge y ya. Se pregunta por la
+	// interfaz y no por la clase, asi que un dron o una terminal nuevos
+	// entran por aqui sin tocar nada.
+	const bool bPanel = IInteractableInterface::Execute_OpensPanel(Target);
+	if (!bPanel || HoldSeconds <= 0.0f)
+	{
+		CancelHold();
+		return TryInteract();
+	}
+
+	UWorld* World = GetWorld();
+	if (World == nullptr)
+	{
+		return TryInteract();
+	}
+
+	ObjetivoMantenido = Target;
+	bManteniendo = true;
+	HoldProgress = 0.0f;
+	OnHoldChanged.Broadcast(true, 0.0f);
+
+	World->GetTimerManager().SetTimer(
+		RelojMantener, this, &UInteractorComponent::PasoMantener,
+		PasoMantenerSegundos, true);
+
+	return false;
+}
+
+void UInteractorComponent::CancelHold()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(RelojMantener);
+	}
+
+	const bool bAvisar = bManteniendo;
+	bManteniendo = false;
+	HoldProgress = 0.0f;
+	ObjetivoMantenido = nullptr;
+
+	if (bAvisar)
+	{
+		OnHoldChanged.Broadcast(false, 0.0f);
+	}
+}
+
+void UInteractorComponent::PasoMantener()
+{
+	// Si el objetivo ha cambiado o se ha ido mientras manteniamos, el aro se
+	// cae: completar sobre otra cosa de la que empezaste seria una sorpresa.
+	if (!ObjetivoMantenido.IsValid() || GetBestInteractable() != ObjetivoMantenido.Get())
+	{
+		CancelHold();
+		return;
+	}
+
+	HoldProgress += (HoldSeconds > 0.0f) ? (PasoMantenerSegundos / HoldSeconds) : 1.0f;
+
+	if (HoldProgress < 1.0f)
+	{
+		OnHoldChanged.Broadcast(true, HoldProgress);
+		return;
+	}
+
+	// Primero se apaga el aro y despues se interactua: abrir el panel emite
+	// eventos de UI, y el aro tiene que estar ya fuera cuando lleguen.
+	CancelHold();
+	TryInteract();
 }
 
 void UInteractorComponent::PruneAndBroadcast()
