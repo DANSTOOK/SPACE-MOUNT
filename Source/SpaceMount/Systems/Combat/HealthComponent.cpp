@@ -184,6 +184,20 @@ void UHealthComponent::BeginPlay()
 	OnHealthChanged.Broadcast(CurrentHealth, MaxHealth, 0.0f, nullptr);
 }
 
+void UHealthComponent::SetMaxHealth(float NewMaxHealth)
+{
+	MaxHealth = FMath::Max(NewMaxHealth, 1.0f);
+
+	// Sin empezar la partida no hay vida que tocar: la rellena BeginPlay.
+	if (!HasBegunPlay())
+	{
+		return;
+	}
+
+	CurrentHealth = FMath::Min(CurrentHealth, MaxHealth);
+	OnHealthChanged.Broadcast(CurrentHealth, MaxHealth, 0.0f, nullptr);
+}
+
 float UHealthComponent::GetHealthPercent() const
 {
 	return (MaxHealth > 0.0f) ? FMath::Clamp(CurrentHealth / MaxHealth, 0.0f, 1.0f) : 0.0f;

@@ -131,15 +131,20 @@ ACCIONES = [
 # 'poses' exporta solo las guardias por arma, sin la malla: reexportar las 18
 # y el personaje entero para tres acciones nuevas cuesta minutos y no cambia nada.
 SOLO_POSES = ('A_AimRifle', 'A_AimSMG', 'A_AimHeavy', 'A_Sprint')
+# 'guardia' reexporta solo las tres que tocan el apoyo a dos manos.
+SOLO_GUARDIA = ('A_Aim', 'A_Draw', 'A_Holster')
+SIN_MALLA = ('poses', 'guardia')
 
 res = {'curvas_de_posicion_escaladas': curvas,
        'comprobacion_cm': {n: round(arm.data.bones[n].head_local.z, 2)
                            for n in ['pelvis', 'spine_03', 'head', 'foot_r']}}
-if MODO != 'poses':
+if MODO not in SIN_MALLA:
     res['SK_Astronaut'] = exportar('SK_Astronaut')
 if MODO != 'malla':
     for accion, fichero in ACCIONES:
         if MODO == 'poses' and accion not in SOLO_POSES:
+            continue
+        if MODO == 'guardia' and accion not in SOLO_GUARDIA:
             continue
         if accion not in bpy.data.actions:
             res[fichero] = 'FALTA LA ACCION'

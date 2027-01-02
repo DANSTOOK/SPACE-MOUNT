@@ -51,9 +51,16 @@ mr = m_mundo('hand_r')
 muneca_d = cabeza('hand_r')
 hombro_i = cabeza('upperarm_l')
 
-# Apoyo de dos manos: la izquierda envuelve a la derecha, un palmo hacia el
-# centro del cuerpo, algo adelantada y algo mas baja.
-objetivo_mundo = Vector((-0.13, -0.37, 1.21))
+# Apoyo de dos manos. El punto se da en el marco del hueso hand_r, NO en
+# coordenadas de mundo: X baja por el mango, Y es el canyon, Z el lateral de
+# la palma. Con el punto de mundo fijo que habia antes la muneca izquierda
+# caia a 12,1 cm al COSTADO del arma y 6,2 cm POR DETRAS, o sea una mano
+# flotando al lado en vez de envolviendo. Se vio jugando, no en el render.
+#   x  +3,5 cm  justo debajo de la derecha, por el mango
+#   y  +2,5 cm  algo adelantada, cubriendo los dedos de la derecha
+#   z  -6,5 cm  el grosor de una mano: envuelve, no se aparta
+APOYO_LOCAL = Vector((0.035, 0.025, -0.065))
+objetivo_mundo = mr @ APOYO_LOCAL
 alcance = (cabeza('lowerarm_l') - hombro_i).length + (cabeza('hand_l') - cabeza('lowerarm_l')).length
 log['alcance_brazo_izq_m'] = round(alcance, 4)
 log['estiramiento'] = round((objetivo_mundo - hombro_i).length / alcance, 3)

@@ -12,6 +12,7 @@ class UHealthComponent;
 class APickupActorBase;
 class AWeaponBase;
 class UWidgetComponent;
+class UEnemyRankDataAsset;
 
 /**
  * Cuanto sabe de ti.
@@ -88,6 +89,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo")
 	FText GetEnemyName() const { return EnemyName; }
+
+	/** El rango, o nulo si este enemigo se configura a mano en su Blueprint. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo|Rango")
+	UEnemyRankDataAsset* GetRankData() const { return RankData; }
 
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Enemigo")
 	bool IsDead() const;
@@ -191,6 +196,13 @@ protected:
 	FText EnemyName;
 
 	/**
+	 * El rango de la BRP. Puesto, manda sobre la vida, el arma y los numeros de
+	 * IA del Blueprint; vacio, el enemigo se comporta como dicen sus Blueprints.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Enemigo|Rango")
+	TObjectPtr<UEnemyRankDataAsset> RankData;
+
+	/**
 	 * El arma con la que dispara. Es TSubclassOf<AWeaponBase> y no una malla
 	 * suelta para que el laser del enemigo pase por el MISMO AWeaponBase que
 	 * el del jugador: mismo trazo, mismo tipo de dano, mismo UHealthComponent
@@ -263,6 +275,9 @@ private:
 	void ActualizarChapa();
 
 	FTimerHandle ChapaTimer;
+
+	/** Vuelca RankData sobre la vida, el arma y la IA. Sin rango no hace nada. */
+	void AplicarRango();
 
 	/** Tira la tabla y genera un pickup por entrada que salga. */
 	void DropLoot();

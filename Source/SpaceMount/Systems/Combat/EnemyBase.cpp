@@ -5,6 +5,7 @@
 #include "Systems/Combat/HealthComponent.h"
 #include "Systems/Combat/WeaponBase.h"
 #include "Systems/Combat/EnemyAIController.h"
+#include "Systems/Combat/EnemyRankDataAsset.h"
 #include "Systems/Inventory/PickupActorBase.h"
 #include "Systems/Inventory/ItemDataAsset.h"
 
@@ -54,6 +55,10 @@ AEnemyBase::AEnemyBase()
 
 void AEnemyBase::BeginPlay()
 {
+	// Antes de Super: ahi arranca el componente de vida, y tiene que llenarse ya
+	// con la vida del rango. El arma tambien se decide antes de generarla.
+	AplicarRango();
+
 	Super::BeginPlay();
 
 	if (Health != nullptr)
@@ -108,6 +113,44 @@ void AEnemyBase::BeginPlay()
 			Weapon->AttachToComponent(Padre,
 				FAttachmentTransformRules::SnapToTargetNotIncludingScale, WeaponSocketName);
 		}
+	}
+}
+
+void AEnemyBase::AplicarRango()
+{
+	if (RankData == nullptr)
+	{
+		return;
+	}
+
+	if (Health != nullptr)
+	{
+		Health->SetMaxHealth(RankData->BaseHealth);
+	}
+
+	if (!RankData->WeaponActorClass.IsNull())
+	{
+		UClass* const Clase = RankData->WeaponActorClass.LoadSynchronous();
+		if (Clase != nullptr && Clase->IsChildOf(AWeaponBase::StaticClass()))
+		{
+			WeaponClass = Clase;
+		}
+		else
+		{
+			// El enemigo solo sabe disparar un AWeaponBase. Con otra cosa se queda
+			// con el arma de su Blueprint, y se dice: un desarmado mudo no se ve.
+			UE_LOG(LogSpaceMountEnemy, Warning,
+				TEXT("%s: el arma del rango %s no es un AWeaponBase."),
+				*GetNameSafe(this), *GetNameSafe(RankData));
+		}
+	}
+
+	// Los numeros de IA viven en el controlador, que ya esta poseyendo al peon
+	// cuando llega su BeginPlay. Si poseyera mas tarde, los recoge el mismo en
+	// OnPossess.
+	if (AEnemyAIController* const Mando = Cast<AEnemyAIController>(GetController()))
+	{
+		Mando->AplicarNumerosDeRango(*RankData);
 	}
 }
 

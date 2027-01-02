@@ -55,6 +55,13 @@ public:
 	float GetMaxHealth() const { return MaxHealth; }
 
 	/**
+	 * Cambia la vida maxima, para los datos de rango. Antes de BeginPlay el
+	 * duenyo nace con ella llena; despues solo recorta la vida que ya tenga.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Vida")
+	void SetMaxHealth(float NewMaxHealth);
+
+	/**
 	 * Cuanto multiplica el danyo un impacto en ese hueso.
 	 *
 	 * Si el hueso no esta en la tabla se sube por el esqueleto hasta encontrar

@@ -206,6 +206,11 @@ bool AWeaponBase::CanFire() const
 	}
 
 	// Sobrecalentada no dispara, por mucho que haya pasado la cadencia.
+	if (bRecargando)
+	{
+		return false;
+	}
+
 	if (bOverheated)
 	{
 		return false;
@@ -423,7 +428,13 @@ bool AWeaponBase::Perdigon(AActor* Shooter, const FVector& PuntoMira, int32 Indi
 		// el segmento se cortaba antes de llegar al cuerpo y un tiro a la cabeza
 		// elegia el hombro. Medido: con la linea entera, diez de diez zonas bien.
 		const float MultiZona = (Vida != nullptr) ? Vida->GetZoneMultiplierForShot(Inicio, Fin) : 1.0f;
-		const float DanyoFinal = Damage * MultiZona;
+
+		// La caida se mide al punto de impacto, no al final de la punteria: lo
+		// que importa es lo lejos que esta el blanco, no hasta donde llegaba el
+		// rayo si no hubiera dado en nada.
+		const float Lejos = FVector::Dist(Inicio, Hit.ImpactPoint);
+		const float CaidaDist = FactorDistancia(Lejos);
+		const float DanyoFinal = Damage * MultiZona * CaidaDist;
 
 		// ApplyPointDamage y no ApplyDamage: el punto de impacto y la normal son
 		// lo que quieren el decal de quemadura y el dano por zona.
@@ -436,9 +447,9 @@ bool AWeaponBase::Perdigon(AActor* Shooter, const FVector& PuntoMira, int32 Indi
 			this,
 			TipoDano);
 
-		UE_LOG(LogSpaceMountWeapon, Verbose, TEXT("Disparo de %s a %s en '%s': %.0f x%.2f = %.0f de dano."),
+		UE_LOG(LogSpaceMountWeapon, Verbose, TEXT("Disparo de %s a %s en '%s': %.0f x%.2f zona x%.2f dist (%.0f cm) = %.0f de dano."),
 			*GetNameSafe(this), *GetNameSafe(Hit.GetActor()), *Hit.BoneName.ToString(),
-			Damage, MultiZona, DanyoFinal);
+			Damage, MultiZona, CaidaDist, Lejos, DanyoFinal);
 
 		// El marcador de impacto solo se enciende con lo que tiene vida: acertar
 		// a una caja no es acertar a nadie. Se lee DESPUES de aplicar el dano,
@@ -496,10 +507,127 @@ float AWeaponBase::GetCooldownRemaining() const
 	return World->GetTimerManager().GetTimerRemaining(RelojEnfriado);
 }
 
+FWeaponStats AWeaponBase::GetStats() const
+{
+	FWeaponStats S;
+	S.Damage = Damage;
+	S.FireInterval = FireInterval;
+	S.PelletsPerShot = PelletsPerShot;
+	S.SpreadDegrees = SpreadDegrees;
+	S.EffectiveRange = EffectiveRange;
+	S.Range = Range;
+	S.MinDamageFraction = MinDamageFraction;
+	S.ShotsBeforeOverheat = ShotsBeforeOverheat;
+	S.ReloadTime = ReloadTime;
+	S.CooldownTime = CooldownTime;
+	S.RecoilPitch = RecoilPitch;
+	S.RecoilYaw = RecoilYaw;
+	return S;
+}
+
+FWeaponStats AWeaponBase::GetStatsOfClass(TSubclassOf<AWeaponBase> Clase)
+{
+	if (Clase == nullptr)
+	{
+		return FWeaponStats();
+	}
+
+	const AWeaponBase* const Modelo = Clase->GetDefaultObject<AWeaponBase>();
+	return Modelo != nullptr ? Modelo->GetStats() : FWeaponStats();
+}
+
+void AWeaponBase::ApplyStatsToClass(TSubclassOf<AWeaponBase> Clase, const FWeaponStats& Nuevos)
+{
+	if (Clase == nullptr)
+	{
+		return;
+	}
+
+	AWeaponBase* const Modelo = Clase->GetDefaultObject<AWeaponBase>();
+	if (Modelo == nullptr)
+	{
+		return;
+	}
+
+	Modelo->Damage = FMath::Max(0.0f, Nuevos.Damage);
+	Modelo->FireInterval = FMath::Max(0.0f, Nuevos.FireInterval);
+	Modelo->PelletsPerShot = FMath::Clamp(Nuevos.PelletsPerShot, 1, MaxPerdigones);
+	Modelo->SpreadDegrees = FMath::Max(0.0f, Nuevos.SpreadDegrees);
+	Modelo->EffectiveRange = FMath::Max(50.0f, Nuevos.EffectiveRange);
+	Modelo->Range = FMath::Max(Modelo->EffectiveRange, Nuevos.Range);
+	Modelo->MinDamageFraction = FMath::Clamp(Nuevos.MinDamageFraction, 0.0f, 1.0f);
+	Modelo->ShotsBeforeOverheat = FMath::Max(0, Nuevos.ShotsBeforeOverheat);
+	Modelo->ReloadTime = FMath::Max(0.0f, Nuevos.ReloadTime);
+	Modelo->CooldownTime = FMath::Max(0.0f, Nuevos.CooldownTime);
+	Modelo->RecoilPitch = Nuevos.RecoilPitch;
+	Modelo->RecoilYaw = Nuevos.RecoilYaw;
+
+	// Los perdigones se acotan a MaxPerdigones porque cada uno tiene su
+	// cilindro de rayo y los seis se crean en el constructor: pedir mas desde
+	// el panel dejaria disparos sin haz.
+}
+
+float AWeaponBase::FactorDistancia(float Distancia) const
+{
+	if (Distancia <= EffectiveRange || Range <= EffectiveRange)
+	{
+		return 1.0f;
+	}
+
+	const float T = FMath::Clamp((Distancia - EffectiveRange) / (Range - EffectiveRange), 0.0f, 1.0f);
+	return FMath::Lerp(1.0f, FMath::Clamp(MinDamageFraction, 0.0f, 1.0f), T);
+}
+
+bool AWeaponBase::TryReload()
+{
+	UWorld* const World = GetWorld();
+	if (World == nullptr || bOverheated || bRecargando || ShotsFired <= 0)
+	{
+		return false;
+	}
+
+	bRecargando = true;
+	World->GetTimerManager().SetTimer(RelojRecarga, this, &AWeaponBase::AcabarRecarga, ReloadTime, false);
+	OnReloadChanged.Broadcast(true, ReloadTime);
+	return true;
+}
+
+void AWeaponBase::AcabarRecarga()
+{
+	bRecargando = false;
+	ShotsFired = 0;
+
+	// Los dos avisos, y en este orden: primero que la purga acabo y luego el
+	// calor a cero, para que el HUD no pinte un instante con el medidor ya
+	// vacio y el cartel de RECARGANDO todavia puesto.
+	OnReloadChanged.Broadcast(false, 0.0f);
+	OnHeatChanged.Broadcast(ShotsFired, ShotsBeforeOverheat, bOverheated);
+}
+
+float AWeaponBase::GetReloadRemaining() const
+{
+	const UWorld* const World = GetWorld();
+	if (World == nullptr || !bRecargando)
+	{
+		return 0.0f;
+	}
+
+	return World->GetTimerManager().GetTimerRemaining(RelojRecarga);
+}
+
 void AWeaponBase::Enfriar()
 {
 	ShotsFired = 0;
 	bOverheated = false;
+
+	// Una purga a medias no sobrevive al enfriado: si llegaste al tope
+	// mientras purgabas, manda el tope.
+	if (bRecargando)
+	{
+		bRecargando = false;
+		GetWorldTimerManager().ClearTimer(RelojRecarga);
+		OnReloadChanged.Broadcast(false, 0.0f);
+	}
 	BP_OnCooled();
 	OnHeatChanged.Broadcast(ShotsFired, ShotsBeforeOverheat, bOverheated);
 }

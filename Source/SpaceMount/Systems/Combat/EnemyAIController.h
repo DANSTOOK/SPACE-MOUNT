@@ -9,6 +9,7 @@
 
 class UAIPerceptionComponent;
 class UAISenseConfig_Sight;
+class UEnemyRankDataAsset;
 
 /**
  * El enemigo te ve y te dispara. Nada mas, a proposito.
@@ -38,6 +39,12 @@ public:
 	/** 0 = no sabe nada, 1 = te ha visto. Util para depurar y para la UI. */
 	UFUNCTION(BlueprintPure, Category = "Space Mount|IA|Alerta")
 	float GetSuspicion() const { return NivelSospecha; }
+
+	/**
+	 * Sustituye los radios, la cadencia y la distancia de combate por los del
+	 * rango, y reconfigura la vista. Un peon sin rango no llama aqui nunca.
+	 */
+	void AplicarNumerosDeRango(const UEnemyRankDataAsset& Rango);
 
 protected:
 	virtual void BeginPlay() override;
@@ -139,6 +146,9 @@ private:
 	 */
 	UFUNCTION()
 	void ActualizarSospecha();
+
+	/** Vuelca los radios y el cono actuales en el sentido de vista. */
+	void ConfigurarVista();
 
 	/** Rango, cono y linea de vision. Sin rodeos y sin depender de eventos. */
 	bool PuedeVerA(const AActor* Quien) const;

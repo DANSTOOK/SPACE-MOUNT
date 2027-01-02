@@ -3,6 +3,7 @@
 #include "Systems/Combat/EnemyAIController.h"
 
 #include "Systems/Combat/EnemyBase.h"
+#include "Systems/Combat/EnemyRankDataAsset.h"
 #include "Systems/Combat/HealthComponent.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
@@ -59,14 +60,7 @@ void AEnemyAIController::BeginPlay()
 	// el sentido seguia en 2200/2800, asi que el enemigo nunca te perdia de
 	// vista y no volvia a patrullar nunca. Hay que reconfigurarlo aqui, donde
 	// los valores del Blueprint ya estan cargados.
-	if (Vista != nullptr && Percepcion != nullptr)
-	{
-		Vista->SightRadius = SightRadius;
-		Vista->LoseSightRadius = LoseSightRadius;
-		Vista->PeripheralVisionAngleDegrees = VisionAngle;
-		Percepcion->ConfigureSense(*Vista);
-		Percepcion->RequestStimuliListenerUpdate();
-	}
+	ConfigurarVista();
 
 	if (Percepcion != nullptr)
 	{
@@ -91,6 +85,17 @@ void AEnemyAIController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
 
+	// Con rango, sus numeros mandan sobre los del Blueprint del controlador. Se
+	// leen del peon porque RankData ya esta cargado aunque su BeginPlay no haya
+	// corrido todavia.
+	if (const AEnemyBase* const Enemigo = Cast<AEnemyBase>(InPawn))
+	{
+		if (const UEnemyRankDataAsset* const Rango = Enemigo->GetRankData())
+		{
+			AplicarNumerosDeRango(*Rango);
+		}
+	}
+
 	// Andando, el cuerpo mira adonde va; disparando, adonde apunta. Si se
 	// dejara el yaw del controlador puesto siempre, el enemigo patrullaria
 	// andando de lado.
@@ -100,6 +105,31 @@ void AEnemyAIController::OnPossess(APawn* InPawn)
 	{
 		Patrullar();
 	}
+}
+
+void AEnemyAIController::ConfigurarVista()
+{
+	if (Vista == nullptr || Percepcion == nullptr)
+	{
+		return;
+	}
+
+	Vista->SightRadius = SightRadius;
+	Vista->LoseSightRadius = LoseSightRadius;
+	Vista->PeripheralVisionAngleDegrees = VisionAngle;
+	Percepcion->ConfigureSense(*Vista);
+	Percepcion->RequestStimuliListenerUpdate();
+}
+
+void AEnemyAIController::AplicarNumerosDeRango(const UEnemyRankDataAsset& Rango)
+{
+	SightRadius = Rango.SightRadius;
+	// Un dato mal puesto no puede dejar el radio de perder por debajo del de ver.
+	LoseSightRadius = FMath::Max(Rango.LoseSightRadius, Rango.SightRadius);
+	FireInterval = Rango.FireInterval;
+	CombatDistance = Rango.CombatDistance;
+
+	ConfigurarVista();
 }
 
 void AEnemyAIController::MirarPorDondeAnda(bool bAndando)

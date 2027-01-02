@@ -4713,3 +4713,217 @@ cuadro, que es lo que se veía pegado al casco del jugador.
 entre la mirada de la cámara y la dirección al enemigo, con un temporizador a
 10 Hz —la visibilidad depende de dónde mira el jugador, no de lo que le pase al
 enemigo, así que no hay evento al que engancharse—. Se apaga al morir.
+
+## Los enemigos: la jerarquía de la BRP
+
+Especificación del usuario, vigente desde ahora para todo lo que se haga con
+enemigos. **Aún no está implementada**; lo que sigue es el contrato que la
+implementación tiene que cumplir, no una descripción de lo que hay.
+
+**Una sola malla de uniforme para todos los humanos.** El rango no se modela:
+se lee. Dos cosas lo distinguen a la vista, y las dos son baratas:
+
+1. Un **Material Instance** con el emisivo del **búho** (pecho y hombro) y las
+   tiras LED del anillo del cuello.
+2. Una **hombrera modular** que se añade conforme sube el rango.
+
+| Rango (`ERankBRP`) | Papel | Búho | Detalle | Amenaza |
+|---|---|---|---|---|
+| `Rekrut` | tropa base, láser estándar | gris/blanco apagado | silueta limpia | baja |
+| `Unteroffizier` | explorador y tirador, jetpack ligero | azul cian | ojos del búho encendidos | media |
+| `Feldwebel` | infantería de élite, escudo frontal | naranja/ámbar | alas + borde metálico | alta |
+| `Wissenschaftler` | soporte: repara escudos y drones | verde esmeralda | anillo en órbita | alta, **prioritario** |
+| `Kommandant` | mini-jefe de sector, arma experimental | rojo carmesí | alas abiertas + 2 chevrones | muy alta |
+| `Direktor` | jefe de capítulo | dorado metálico | corona y laureles | jefe |
+| `Versuchsobjekt` | jefes finales del capítulo 2 | violeta/magenta | insignia rota, palpitante | jefe |
+
+Nombres, para cuando haya narrativa: Lukas Kepler-Daimler (Rekrut), Stefan
+Humboldt-Braun (Unteroffizier), Markus Hertz-Porsche (Feldwebel), Dra. Clara
+Hahn-Meitner (Wissenschaftler), Klaus Richter-Oberth (Kommandant), Werner
+Heisenberg-Schopenhauer (Direktor), y las dos Valkirias —Goethe-Fermat
+(telequinesis) y Beethoven-Ohm (ondas gravitacionales)—.
+
+**`UEnemyRankDataAsset` guarda todo lo del rango**: `RankColor` (el emisivo del
+búho y los LED), `bHasShoulderArmor`, `BaseHealth`, `BaseShield` y
+`PrimaryDamageType`.
+
+**Regla dura: ni la IA ni los materiales se acoplan al nombre del personaje.**
+Todo sale del Data Asset del rango, de modo que configurar un enemigo nuevo sea
+elegir un asset en el editor y nada más. Es la misma regla que ya rige la
+gravedad (`UCelestialBodyDataAsset`) y el catálogo de ítems (`ItemID`): el dato
+vive en un asset, no escrito en una clase.
+
+`BaseShield` no existe todavía en `UHealthComponent`. Cuando entre, va ahí y no
+en el enemigo, por la misma costura que mantiene el daño en un solo sitio de
+cara a GAS en el capítulo 2.
+
+## La guardia a dos manos estaba a 12 cm del arma
+
+Reportado como «bug visual de la mano». No era el rig ni la animación: era el
+**objetivo del apoyo izquierdo**, escrito como un punto fijo del mundo,
+`(-0,13, -0,37, 1,21)`, mientras la muñeca derecha en guardia cae en
+`(-0,25, -0,43, 1,25)`. Medido en el marco del hueso `hand_r` —X baja por el
+mango, Y es el cañón, Z es lateral:
+
+| Eje | Antes | Ahora |
+|---|---|---|
+| Lateral | **−12,1 cm** | **−6,5 cm** |
+| Hacia el cañón | **−6,2 cm** | **+2,5 cm** |
+| Por el mango | +3,9 cm | +3,5 cm |
+| Separación entre muñecas | 14,1 cm | **7,8 cm** |
+
+La palma **sí** apuntaba a la mano derecha (producto escalar 1,0), que es lo
+que se comprobó en su día y por eso se dio por buena. Apuntar a algo que está
+a 12 cm no es tocarlo: **una orientación correcta no dice nada de la
+distancia**, y las dos hay que medirlas por separado.
+
+El apoyo se define ahora **en el marco del hueso `hand_r`** (`APOYO_LOCAL` en
+`dos_manos.py`), no en coordenadas de mundo. Así no puede volver a quedarse
+atrás si la guardia se mueve.
+
+### Y la guardia era de una mano: había que centrarla
+
+Con el apoyo ya sobre el arma apareció el problema de debajo: el brazo
+izquierdo quedaba al **97,7 % de extensión**, o sea tieso. No es del solver, es
+anatomía — con los hombros a ±19 cm y brazos de 58,5 cm, llegar a un arma
+sostenida 25 cm a la derecha del eje obliga a estirar el brazo entero.
+
+El barrido lo dejó claro, y por eso se eligió el número en vez de tantearlo:
+
+| Muñeca derecha en X | Extensión der. | Extensión izq. |
+|---|---|---|
+| −0,25 (la vieja) | 0,758 | **0,977** |
+| −0,19 | 0,751 | 0,916 |
+| **−0,14** (la nueva) | **0,673** | **0,852** |
+
+`Art/Scripts/guardia_centrar.py` desplaza el objetivo de la muñeca derecha y
+vuelve a resolver la cadena, con el mismo reparto por rampa que usa
+`dos_manos.py` para que `A_Draw`, `A_Aim` y `A_Holster` sigan empalmando. La
+rotación de mundo de `hand_r` se restituye después, que es lo que mantiene el
+cañón a **0,0°** del frente.
+
+**Importante: la rotación del torso no sirve para esto.** El `LayeredBoneBlend`
+filtra en `clavicle_r` y `clavicle_l`, así que lo que se escriba en la columna
+dentro de `A_Aim` no llega al juego. Solo cuentan los brazos de la clavícula
+para afuera.
+
+### El solver se contorsionó, y lo delató la captura
+
+El primer intento de centrar la guardia salió con el brazo derecho retorcido.
+La causa es de escala: la distancia se mide **en centímetros al cuadrado**
+—cientos— y la penalización por separarse de la pose original pesaba **0,6**.
+La penalización no frenaba nada, así que el solver era libre de encontrar
+cualquier configuración del codo y la muñeca que alcanzara el punto.
+
+El arreglo no es subir la penalización: es **acotar la corrección**. Los topes
+pasan a ser relativos a los ángulos que ya tenía la pose, ±0,30 rad por eje, y
+entonces la contorsión es imposible por construcción. Sobra margen: mover la
+muñeca 11 cm con un brazo de 58 pide unos 0,19 rad en el hombro.
+
+Se recuperó con `git checkout` del `.blend`. **Conviene commitear el `.blend`
+antes de una tanda de scripts sobre él**, que es lo que hizo posible deshacer.
+
+### Lo que sigue abierto en la guardia
+
+- **Los dedos no cierran sobre el arma.** El rig tiene un nudillo por dedo, así
+  que las dos manos se apoyan abiertas. Pide huesos nuevos en el esqueleto.
+- **Nadie lo ha visto en partida todavía**, solo en render de Blender contra una
+  caja que hace de arma.
+
+## El cofre salía sin textura: material de anulación en la instancia
+
+El `M_Chest` estaba bien y la ranura de `SM_Chest` apuntaba a él, pero los tres
+cofres del mapa llevaban **`MI_Cofre` como `override_materials`** en el
+componente —el plano liso de cuando el cofre era un cubo—, y una anulación de
+instancia gana siempre sobre el material de la malla.
+
+Es la tercera vez en este proyecto que muerde lo mismo: **un actor colocado
+serializa sus propios valores y no escucha a la clase**. Pasó con la malla del
+cofre, con el radio de la esfera de los pickups y ahora con el material.
+Tocar el Blueprint no basta; hay que escribir actor por actor y guardar el
+nivel.
+
+## La rueda de la barra rápida, invertida
+
+A petición del usuario. No es código: `IA_HotbarCycle` lleva ahora un
+modificador **`Negate`** en su binding de `MouseWheelAxis` dentro de
+`IMC_Default.DefaultKeyMappings`. No tenía ninguno.
+
+## Las muertes, un 45 % más rápidas
+
+`rate_scale` a **1,45** en las tres secuencias, que es un campo de la
+`AnimSequence` y no exige resimular el ragdoll ni reexportar:
+
+| Clip | Dura | En juego |
+|---|---|---|
+| `A_Astronaut_DeathKnees` | 2,833 s | **1,954 s** |
+| `A_Astronaut_DeathBack` | 2,458 s | 1,695 s |
+| `A_Astronaut_DeathSlump` | 1,625 s | 1,121 s |
+
+`CorpseLifeSpan` baja de 3,5 a **2,6 s**, que sigue cubriendo a la más larga.
+
+## La reorganización de carpetas
+
+`Content/SpaceMount/` tenía carpetas duplicadas, una con espacios que el motor
+ni leía, dos vacías y el input fuera del proyecto. Queda en **siete carpetas**:
+
+```
+Content/SpaceMount/
+  Characters/   Astronaut/ (Animations por estado) y Enemies/
+  Core/         GameMode, GameInstance, PlayerController, DA_ de cuerpos, SaveGame
+  Environment/  Skybox/
+  Input/        IMC_Default, IMC_MouseLook, Actions/ (16) y Touch/
+  Maps/
+  Systems/      Inventory/ (Props, Chests), Combat/ (Weapons), Crafting/
+  UI/           Icons, Menu, Portraits, Style, Weapon
+```
+
+| Qué estaba mal | Qué se hizo |
+|---|---|
+| `Contenido planetas pruebas` (con espacios), **123 MB que el registro no lee** | a `Art/Source/Planetas/`, fuera de `Content/` |
+| `Contenido_planetas_pruebas`, la gemela | vaciada y borrada |
+| `IMAGENES`, arte de referencia dentro de `Content/` | a `Art/Source/Referencias/` |
+| `Nueva carpeta` y `SpaceMount/Input/Actions`, vacías | borradas |
+| Las 21 acciones de input en `/Game/Input`, fuera del proyecto | a `/Game/SpaceMount/Input` |
+| `BP_Enemy_Dummy` y `BP_EnemyAI_Dummy` en `Systems/Combat` | a `Characters/Enemies/` |
+| Los 5 `BP_Weapon_*` sueltos, con `Weapons/` ya creada al lado | a `Systems/Combat/Weapons/` |
+
+### Borrar el skybox viejo tiene un orden, y uno de los seis no sobraba
+
+El cielo son seis planos muertos desde que pasó a `SKY_Cupula`. Borrarlos pide
+**instancias primero, material después, texturas al final**: al revés, cada
+borrado deja referencias rotas y el editor abre el diálogo de «forzar
+eliminación», que es justo lo que no hay que pulsar.
+
+Comprobando referencias antes de cada borrado apareció lo que el diálogo no
+decía: **`SKYGALAXY_front5` no era huérfana, la usa `WBP_MainMenu` como fondo
+del menú principal.** Forzar la eliminación habría dejado el menú sin fondo. Se
+conserva, renombrada a `UI/Menu/T_UI_MenuFondo`, que es donde le toca. Las
+otras doce sí se fueron.
+
+### La tabla de dependencias no se actualiza al renombrar
+
+Tras mover todo, el registro daba **19 referencias rotas**. No lo estaban: los
+objetos en memoria apuntaban bien —`IMC_Default` con sus 35 mapeos y **cero
+acciones nulas**, todas en la ruta nueva—. Lo desfasado era la **tabla de
+dependencias del paquete en disco**, que solo se reescribe al serializar.
+
+`save_directory(only_if_is_dirty=True)` no los tocó porque renombrar a un
+referenciado no los marca sucios. Hay que **forzar el guardado**
+(`only_if_is_dirty=False`) y volver a escanear. Después: **0 rotas sobre 201
+assets**.
+
+Dos cosas más del camino:
+
+- **`AssetTools.fixup_referencers` no existe en UE 5.9 desde Python.** La
+  excepción abortó el script, pero todo lo anterior ya se había ejecutado: los
+  movimientos estaban hechos. Los redirectores se limpian comprobando
+  referencias y borrando los que no tienen ninguna.
+- **Un redirector que el mapa apunta no se puede borrar hasta resavear el
+  mapa.** `L_TestSandbox` sostenía el de `BP_Enemy_Dummy`.
+
+### Rama `qa`
+
+El repositorio solo tenía `main`. Ahora las tandas aterrizan en **`qa`** y
+`main` recibe únicamente lo que pasa el pase de tester. Falta la regla de
+protección de `main` en GitHub, que se pone desde la web.

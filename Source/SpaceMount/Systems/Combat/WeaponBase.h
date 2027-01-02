@@ -43,6 +43,54 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnTargetHit, AActor*, Blanco, bo
 
 /** El calor del arma ha cambiado: un disparo mas, o ya se ha enfriado. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnHeatChanged, int32, Disparos, int32, Tope, bool, bSobrecalentada);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnReloadChanged, bool, bRecargando, float, Duracion);
+
+/**
+ * La familia de diseno del arma, que NO es lo mismo que EWeaponGrip.
+ *
+ * El agarre dice como se sostiene, y manda en la animacion. La clase dice
+ * que papel juega, y manda en el balance: que rangos de dano, cadencia y
+ * alcance son razonables para ella. Hoy casi coinciden, pero se separan en
+ * cuanto aparezca un arma que rompa el patron —una pistola de francotirador
+ * se agarra como pistola y se balancea como sniper—, y al reves: juntarlas
+ * obligaria a elegir cual de las dos cosas miente.
+ */
+UENUM(BlueprintType)
+enum class EWeaponClass : uint8
+{
+	Pistola        UMETA(DisplayName = "Pistola"),
+	FusilAsalto    UMETA(DisplayName = "Fusil de asalto"),
+	Subfusil       UMETA(DisplayName = "Subfusil"),
+	Escopeta       UMETA(DisplayName = "Escopeta"),
+	Francotirador  UMETA(DisplayName = "Francotirador")
+};
+
+/**
+ * Todo lo que se toca para balancear un arma, en una sola pieza.
+ *
+ * Existe para el panel de pruebas: sin esto, ajustar valores en partida pide
+ * un getter y un setter por campo, y anadir una estadistica nueva obliga a
+ * tocar el panel. Con la estructura, el panel lee y escribe lo mismo pase lo
+ * que pase.
+ */
+USTRUCT(BlueprintType)
+struct FWeaponStats
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") float Damage = 25.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") float FireInterval = 0.25f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") int32 PelletsPerShot = 1;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") float SpreadDegrees = 0.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") float EffectiveRange = 2500.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") float Range = 8000.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") float MinDamageFraction = 0.45f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") int32 ShotsBeforeOverheat = 10;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") float ReloadTime = 1.4f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") float CooldownTime = 5.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") float RecoilPitch = 0.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arma") float RecoilYaw = 0.0f;
+};
 
 /**
  * Arma de rayo instantaneo: el blaster de Matteo y lo que venga despues.
@@ -88,8 +136,9 @@ public:
 	/**
 	 * Disparos seguidos antes de que se sobrecaliente. 0 = nunca se calienta.
 	 *
-	 * No es un cargador: no hay munición que recoger ni recargar a mano. Es
-	 * calor, que es lo que tiene sentido en un laser, y se disipa solo.
+	 * No es munición: no hay cargadores que recoger. Es calor, que es lo que
+	 * tiene sentido en un laser. Se purga a mano con TryReload, y si lo dejas
+	 * llegar al tope se cierra solo durante CooldownTime, que es el castigo.
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Calor", meta = (ClampMin = "0"))
 	int32 ShotsBeforeOverheat = 10;
@@ -111,8 +160,65 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Calor")
 	float GetCooldownRemaining() const;
 
+	/**
+	 * Purgar el calor a mano, antes de que el arma se cierre sola.
+	 *
+	 * El sobrecalentamiento esta para que no dispares sin fin, y eso se
+	 * conserva; lo que faltaba era poder adelantarse. Purgar cuesta
+	 * ReloadTime y lo eliges tu, entre tiro y tiro; dejar que llegue al tope
+	 * cuesta CooldownTime, que es bastante mas, y no lo eliges. Esa diferencia
+	 * es lo que convierte el calor en una decision en vez de en una pausa.
+	 *
+	 * Devuelve false si ya esta sobrecalentada —ahi ya no hay nada que
+	 * decidir—, si ya estas purgando o si el arma esta fria del todo.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Arma|Calor")
+	bool TryReload();
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Calor")
+	bool IsReloading() const { return bRecargando; }
+
+	/** Segundos que faltan para acabar de purgar. 0 si no estas purgando. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Calor")
+	float GetReloadRemaining() const;
+
+	/** Lo que cuesta purgar a mano. Siempre menos que CooldownTime. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Calor", meta = (ClampMin = "0.0", Units = "Seconds"))
+	float ReloadTime = 1.4f;
+
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Arma|Calor")
+	FOnReloadChanged OnReloadChanged;
+
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma")
 	float GetDamage() const { return Damage; }
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma")
+	EWeaponClass WeaponClass = EWeaponClass::Pistola;
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma")
+	EWeaponClass GetWeaponClass() const { return WeaponClass; }
+
+	/** Los valores de balance de este arma, tal como estan ahora. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Balance")
+	FWeaponStats GetStats() const;
+
+	/**
+	 * Escribe los valores en la CLASE, no solo en este actor.
+	 *
+	 * Va al CDO a proposito: el arma se destruye y se vuelve a generar cada
+	 * vez que cambias de ranura, asi que un ajuste escrito solo en el actor
+	 * se perderia al enfundar. Escribiendo en la clase, lo que pruebas se
+	 * queda puesto hasta que cierres la partida.
+	 *
+	 * Es para el panel de pruebas: NO persiste al cerrar el editor, que es lo
+	 * que se quiere mientras se busca el numero. El valor bueno se copia
+	 * luego al Blueprint a mano.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Arma|Balance")
+	static void ApplyStatsToClass(TSubclassOf<AWeaponBase> Clase, const FWeaponStats& Nuevos);
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Balance")
+	static FWeaponStats GetStatsOfClass(TSubclassOf<AWeaponBase> Clase);
 
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma")
 	UStaticMeshComponent* GetMesh() const { return MeshComponent; }
@@ -134,9 +240,39 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma", meta = (ClampMin = "0.0"))
 	float Damage = 25.0f;
 
-	/** Alcance en cm. 8000 son 80 m: de sobra para el sandbox. */
+	/**
+	 * Hasta donde LLEGA el disparo, en cm. Pasado esto no hay trazo.
+	 *
+	 * Es el alcance maximo, no el bueno: de EffectiveRange en adelante el
+	 * dano ya va cayendo. Ver FactorDistancia.
+	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma", meta = (ClampMin = "100.0", Units = "Centimeters"))
 	float Range = 8000.0f;
+
+	/**
+	 * Hasta donde el arma hace TODO su dano, en cm.
+	 *
+	 * Es lo que separa un disgregador de una carabina sin tocar el numero de
+	 * dano: las dos pegan fuerte, pero una solo a bocajarro. Sin esto las
+	 * cuatro armas se sentian iguales a cualquier distancia, que es lo que
+	 * hacia que elegir arma diera igual salvo por la cadencia.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma", meta = (ClampMin = "50.0", Units = "Centimeters"))
+	float EffectiveRange = 2500.0f;
+
+	/** Que fraccion del dano queda al limite del alcance. 1 = no cae nada. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float MinDamageFraction = 0.45f;
+
+	/**
+	 * Cuanto dano queda a esa distancia, de 0 a 1.
+	 *
+	 * Plano hasta EffectiveRange y luego recto hasta MinDamageFraction en
+	 * Range. Recto y no una curva a proposito: el jugador tiene que poder
+	 * aprender donde deja de servir su arma, y una rampa lineal se aprende.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma")
+	float FactorDistancia(float Distancia) const;
 
 	/** Segundos entre disparos. 0.25 son cuatro tiros por segundo. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma", meta = (ClampMin = "0.0", Units = "Seconds"))
@@ -409,6 +545,12 @@ private:
 
 	/** Disparos acumulados desde el ultimo enfriado. */
 	int32 ShotsFired = 0;
+
+	bool bRecargando = false;
+
+	FTimerHandle RelojRecarga;
+
+	void AcabarRecarga();
 
 	bool bOverheated = false;
 
