@@ -82,6 +82,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Space Mount|Camara")
 	void SetWeaponFraming(float Fov, float Brazo);
 
+	/**
+	 * Correr echa la camara un poco atras y abre el plano.
+	 *
+	 * No es un cuarto estado sino un extra que se suma al que toque, porque
+	 * se puede correr con el arma en la mano y con ella guardada, y dos
+	 * estados que se pisan acabarian peleandose. Apuntando no se aplica: ahi
+	 * el plano tiene que ser exacto.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Camara")
+	void SetSprinting(bool bNuevoCorriendo);
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Camara")
+	bool IsSprinting() const { return bCorriendo; }
+
 	/** Cierto mientras la camara todavia se esta moviendo hacia su destino. */
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Camara")
 	bool IsBlending() const { return IsComponentTickEnabled(); }
@@ -126,13 +140,21 @@ protected:
 	 * boton cierra el plano del todo.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Arma fuera", meta = (ClampMin = "0.0", Units = "Centimeters"))
-	float ArmLengthReady = 320.0f;
+	float ArmLengthReady = 370.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Arma fuera", meta = (ClampMin = "5.0", ClampMax = "170.0", Units = "Degrees"))
-	float FovReady = 80.0f;
+	float FovReady = 86.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Arma fuera")
-	FVector SocketOffsetReady = FVector(0.0f, 20.0f, 8.0f);
+	FVector SocketOffsetReady = FVector(0.0f, 14.0f, 6.0f);
+
+	/** Lo que se aleja la camara al correr, sobre el encuadre que toque. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Sprint", meta = (ClampMin = "0.0", Units = "Centimeters"))
+	float SprintArmBonus = 45.0f;
+
+	/** Lo que se abre el plano al correr. Abrir da sensacion de velocidad. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Space Mount|Camara|Sprint", meta = (ClampMin = "0.0", ClampMax = "40.0", Units = "Degrees"))
+	float SprintFovBonus = 7.0f;
 
 	/**
 	 * Velocidad de la mezcla, en unidades de FInterpTo. 10 son unas dos
@@ -188,6 +210,8 @@ private:
 
 	bool bApuntando = false;
 	bool bArmaFuera = false;
+
+	bool bCorriendo = false;
 	bool bReposoLeido = false;
 
 	/** Lo que queda de sacudida, en segundos. */

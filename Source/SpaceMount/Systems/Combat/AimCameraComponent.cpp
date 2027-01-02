@@ -235,7 +235,16 @@ void UAimCameraComponent::Destino(float& OutBrazo, float& OutFov, FVector& OutOf
 		// el plano que una pistola. Cero quiere decir "no pido nada".
 		OutBrazo = (BrazoArma > 0.0f) ? BrazoArma : ArmLengthAim;
 		OutFov = (FovArma > 0.0f) ? FovArma : FovAim;
-		OutOffset = SocketOffsetAim;
+
+		// El offset lateral va PROPORCIONAL al brazo, no fijo. Con un numero
+		// fijo, un arma que cierra mucho el plano deja al personaje en el
+		// borde del cuadro: el semiancho del cuadro encoge con el brazo pero
+		// el desplazamiento no. Asi el personaje cae siempre en la misma
+		// fraccion del cuadro sea cual sea el arma.
+		const float Factor = (ArmLengthAim > KINDA_SMALL_NUMBER)
+			? FMath::Clamp(OutBrazo / ArmLengthAim, 0.5f, 1.6f)
+			: 1.0f;
+		OutOffset = SocketOffsetAim * Factor;
 		return;
 	}
 
@@ -244,12 +253,37 @@ void UAimCameraComponent::Destino(float& OutBrazo, float& OutFov, FVector& OutOf
 		OutBrazo = ArmLengthReady;
 		OutFov = FovReady;
 		OutOffset = SocketOffsetReady;
+		if (bCorriendo)
+		{
+			OutBrazo += SprintArmBonus;
+			OutFov += SprintFovBonus;
+		}
 		return;
 	}
 
 	OutBrazo = ArmLengthHip;
 	OutFov = FovHip;
 	OutOffset = SocketOffsetHip;
+
+	if (bCorriendo)
+	{
+		OutBrazo += SprintArmBonus;
+		OutFov += SprintFovBonus;
+	}
+}
+
+void UAimCameraComponent::SetSprinting(bool bNuevoCorriendo)
+{
+	if (bCorriendo == bNuevoCorriendo)
+	{
+		return;
+	}
+	bCorriendo = bNuevoCorriendo;
+	Resolver();
+	if (Brazo != nullptr || Camara != nullptr)
+	{
+		SetComponentTickEnabled(true);
+	}
 }
 
 void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)

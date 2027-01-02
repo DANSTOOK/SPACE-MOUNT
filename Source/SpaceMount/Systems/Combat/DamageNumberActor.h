@@ -6,7 +6,8 @@
 #include "GameFramework/Actor.h"
 #include "DamageNumberActor.generated.h"
 
-class UTextRenderComponent;
+class UWidgetComponent;
+class UDamageNumberWidget;
 
 /**
  * El numero de dano que sube sobre el enemigo al acertarle.
@@ -50,7 +51,15 @@ protected:
 	virtual void Tick(float DeltaTime) override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Space Mount|Dano")
-	TObjectPtr<UTextRenderComponent> Texto;
+	TObjectPtr<UWidgetComponent> Lienzo;
+
+	/** El widget que pinta la cifra. Sin el no se ve nada. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Dano")
+	TSubclassOf<UDamageNumberWidget> ClaseWidget;
+
+	/** Lo que mide el widget, en pixeles. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Dano")
+	FVector2D TamanyoLienzo = FVector2D(200.0f, 80.0f);
 
 	/** Lo que dura en pantalla. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Dano", meta = (ClampMin = "0.1", Units = "Seconds"))
@@ -102,7 +111,7 @@ protected:
 
 private:
 	/** Mira el texto a la camara del jugador. */
-	void MirarCamara();
+	bool DelanteDeLaCamara() const;
 
 	float Vivido = 0.0f;
 

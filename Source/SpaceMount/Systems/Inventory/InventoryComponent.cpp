@@ -43,18 +43,22 @@ bool UInventoryComponent::SlotAcceptsItem(int32 Index, const UItemDataAsset* Ite
 	{
 		return true;
 	}
-	// Las ranuras de arma solo admiten armas. Al reves no: un arma puede estar
-	// en cualquier casilla de la mochila, que es donde acaba la segunda pistola.
+	// Las dos grandes son de EQUIPO DE MANO: armas y herramientas. El taladro
+	// y el pico de mineria se empunan igual que un arma, asi que el dia que
+	// entren no hay que tocar nada aqui.
+	// Al reves no: un arma puede estar en cualquier casilla de la mochila,
+	// que es donde acaba la tercera.
 	if (IsWeaponSlot(Index))
 	{
-		return Item->ItemType == EItemType::Weapon;
+		return Item->ItemType == EItemType::Weapon || Item->ItemType == EItemType::Tool;
 	}
 	return true;
 }
 
 int32 UInventoryComponent::FindFirstEmptySlotFor(const UItemDataAsset* Item) const
 {
-	const bool bEsArma = (Item != nullptr && Item->ItemType == EItemType::Weapon);
+	const bool bEsArma = (Item != nullptr
+		&& (Item->ItemType == EItemType::Weapon || Item->ItemType == EItemType::Tool));
 	if (bEsArma)
 	{
 		for (int32 Index = 0; Index < FMath::Min(WeaponSlots, Slots.Num()); ++Index)

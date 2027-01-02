@@ -391,6 +391,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Arma|Camara")
 	float GetAimArmOverride() const { return AimArmOverride; }
 
+	/**
+	 * La mira de esta arma, cargada ya.
+	 *
+	 * Va en el arma y no en el HUD por la misma costura que la silueta del
+	 * medidor de calor: asi el HUD no tiene que saber que armas existen.
+	 * La carga es SINCRONA porque la mira se pinta en el fotograma en que
+	 * desenfundas, no un rato despues.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Arma|Camara")
+	UTexture2D* GetAimReticle() const { return AimReticle.IsNull() ? nullptr : AimReticle.LoadSynchronous(); }
+
 protected:
 	/**
 	 * El encuadre que pide esta arma al apuntar, si pide alguno.
@@ -405,6 +416,10 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Camara", meta = (ClampMin = "0.0", Units = "Centimeters"))
 	float AimArmOverride = 0.0f;
+
+	/** Mira propia de esta arma. Vacio = la mira generica del HUD. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Camara")
+	TSoftObjectPtr<UTexture2D> AimReticle;
 
 	/** La familia de agarre. Ver EWeaponGrip. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Arma|Animacion")

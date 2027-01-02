@@ -2,10 +2,9 @@
 
 #include "Systems/Combat/DamageNumberActor.h"
 
-#include "Components/TextRenderComponent.h"
-#include "Engine/Font.h"
-#include "Materials/MaterialInterface.h"
-#include "UObject/ConstructorHelpers.h"
+#include "Components/WidgetComponent.h"
+#include "Components/SceneComponent.h"
+#include "Systems/Combat/DamageNumberWidget.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
@@ -22,30 +21,17 @@ ADamageNumberActor::ADamageNumberActor()
 	// nadie ni aparecer como blanco del trazo del laser.
 	SetActorEnableCollision(false);
 
-	Texto = CreateDefaultSubobject<UTextRenderComponent>(TEXT("Numero"));
-	SetRootComponent(Texto);
-	Texto->SetHorizontalAlignment(EHTA_Center);
-	Texto->SetVerticalAlignment(EVRTA_TextCenter);
-	Texto->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Texto->SetGenerateOverlapEvents(false);
-	Texto->SetCastShadow(false);
+	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Raiz")));
 
-	// El material de texto POR DEFECTO es enmascarado e ignora el alfa, asi que
-	// con el el numero no podria desvanecerse: desapareceria de golpe. El
-	// translucido del motor si lo respeta.
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> MatTexto(
-		TEXT("/Engine/EngineMaterials/DefaultTextMaterialTranslucent.DefaultTextMaterialTranslucent"));
-	if (MatTexto.Succeeded())
-	{
-		Texto->SetTextMaterial(MatTexto.Object);
-	}
-
-	static ConstructorHelpers::FObjectFinder<UFont> Fuente(
-		TEXT("/Engine/EngineFonts/RobotoDistanceField.RobotoDistanceField"));
-	if (Fuente.Succeeded())
-	{
-		Texto->SetFont(Fuente.Object);
-	}
+	// Espacio de PANTALLA: el widget se dibuja proyectando la posicion del
+	// actor, asi que el texto se rasteriza al tamano al que se ve. Es lo que
+	// quita el borroso del texto de mundo.
+	Lienzo = CreateDefaultSubobject<UWidgetComponent>(TEXT("Numero"));
+	Lienzo->SetupAttachment(GetRootComponent());
+	Lienzo->SetWidgetSpace(EWidgetSpace::Screen);
+	Lienzo->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Lienzo->SetGenerateOverlapEvents(false);
+	Lienzo->SetCastShadow(false);
 }
 
 ADamageNumberActor* ADamageNumberActor::Mostrar(const UObject* Contexto, TSubclassOf<ADamageNumberActor> Clase,
@@ -78,23 +64,31 @@ ADamageNumberActor* ADamageNumberActor::Mostrar(const UObject* Contexto, TSubcla
 
 void ADamageNumberActor::Configurar(float Cantidad, float MultiplicadorZona, bool bMortal)
 {
-	if (Texto == nullptr)
+	if (Lienzo == nullptr)
 	{
 		return;
 	}
 
-	// Sin decimales: "62" se lee de un vistazo, "62.5" no. El dano por zona da
-	// medios a proposito, y redondear es lo que hace cualquier juego.
-	Texto->SetText(FText::AsNumber(FMath::RoundToInt(Cantidad)));
+	Lienzo->SetDrawSize(FVector2D(TamanyoLienzo));
+	if (ClaseWidget != nullptr && Lienzo->GetWidgetClass() != ClaseWidget)
+	{
+		Lienzo->SetWidgetClass(ClaseWidget);
+	}
+	Lienzo->InitWidget();
 
 	const bool bCritico = MultiplicadorZona >= UmbralCritico;
 	ColorBase = bMortal ? ColorMortal : (bCritico ? ColorCritico : ColorNormal);
-	Texto->SetTextRenderColor(ColorBase.ToFColor(/*bSRGB=*/true));
 
 	// Un critico se ve mas grande, no solo de otro color: el tamano se lee
 	// antes que el tono, sobre todo con el terreno lunar claro de fondo.
 	const float Escala = (bMortal || bCritico) ? 1.35f : 1.0f;
-	Texto->SetWorldSize(Tamanyo * Escala);
+
+	// Sin decimales: "62" se lee de un vistazo, "62.5" no. El dano por zona da
+	// medios a proposito, y redondear es lo que hace cualquier juego.
+	if (UDamageNumberWidget* const W = Cast<UDamageNumberWidget>(Lienzo->GetUserWidgetObject()))
+	{
+		W->Pintar(FMath::RoundToInt(Cantidad), ColorBase, Escala);
+	}
 
 	// La deriva solo a los lados y hacia arriba: hacia la camara cambiaria el
 	// tamano aparente y parecerian numeros distintos.
@@ -109,37 +103,25 @@ void ADamageNumberActor::BeginPlay()
 	Super::BeginPlay();
 
 	SetLifeSpan(Duracion + 0.1f);
-	MirarCamara();
 }
 
-void ADamageNumberActor::MirarCamara()
+bool ADamageNumberActor::DelanteDeLaCamara() const
 {
 	const UWorld* const Mundo = GetWorld();
 	if (Mundo == nullptr)
 	{
-		return;
+		return false;
 	}
 
 	const APlayerController* const Mando = UGameplayStatics::GetPlayerController(Mundo, 0);
 	if (Mando == nullptr || Mando->PlayerCameraManager == nullptr)
 	{
-		return;
+		return false;
 	}
 
 	const FVector Ojo = Mando->PlayerCameraManager->GetCameraLocation();
-
-	FRotator Giro = (Ojo - GetActorLocation()).Rotation();
-	if (bMediaVuelta)
-	{
-		// Media vuelta y pitch invertido: al girar 180 grados el frente se da
-		// la vuelta, asi que el cabeceo tiene que cambiar de signo o el texto
-		// se inclina al reves que la camara.
-		Giro.Yaw += 180.0f;
-		Giro.Pitch *= -1.0f;
-	}
-	Giro.Roll = 0.0f;
-
-	SetActorRotation(Giro);
+	const FVector Mirada = Mando->PlayerCameraManager->GetCameraRotation().Vector();
+	return FVector::DotProduct(Mirada, (GetActorLocation() - Ojo).GetSafeNormal()) > 0.0f;
 }
 
 void ADamageNumberActor::Tick(float DeltaTime)
@@ -149,12 +131,16 @@ void ADamageNumberActor::Tick(float DeltaTime)
 	Vivido += DeltaTime;
 
 	AddActorWorldOffset(FVector(0.0f, 0.0f, Subida * DeltaTime));
-	MirarCamara();
 
-	if (Texto == nullptr || Duracion <= 0.0f)
+	if (Lienzo == nullptr || Duracion <= 0.0f)
 	{
 		return;
 	}
+
+	// Un widget de pantalla detras de la camara proyecta a cualquier sitio:
+	// es el mismo fallo que ponia la chapa del enemigo junto al casco del
+	// jugador. Se apaga mirando el producto escalar.
+	Lienzo->SetVisibility(DelanteDeLaCamara());
 
 	const float Avance = FMath::Clamp(Vivido / Duracion, 0.0f, 1.0f);
 	const float Inicio = 1.0f - FMath::Clamp(FraccionDesvanecido, 0.0f, 1.0f);
@@ -162,9 +148,10 @@ void ADamageNumberActor::Tick(float DeltaTime)
 	if (Avance > Inicio)
 	{
 		const float Resto = FMath::Clamp((Avance - Inicio) / FMath::Max(KINDA_SMALL_NUMBER, 1.0f - Inicio), 0.0f, 1.0f);
-		FLinearColor Color = ColorBase;
-		Color.A = 1.0f - Resto;
-		Texto->SetTextRenderColor(Color.ToFColor(/*bSRGB=*/true));
+		if (UUserWidget* const W = Lienzo->GetUserWidgetObject())
+		{
+			W->SetRenderOpacity(1.0f - Resto);
+		}
 	}
 
 	if (Avance >= 1.0f)

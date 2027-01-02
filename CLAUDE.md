@@ -5411,3 +5411,119 @@ Lo que cambia es que entre varios mirados decide el ángulo y no la distancia.
 | Mirando al de **124 cm**, más lejos | **ese**, no el cercano |
 
 Que gane el lejano al mirarlo es justo la prueba: antes la distancia mandaba.
+
+## La cámara: tres arreglos que venían del mismo sitio
+
+Elegir la ranura volvió a desenfundar, y eso tuvo un efecto que no se previó:
+el encuadre «arma fuera» dejó de ser un estado de paso y pasó a ser **el
+normal**, porque basta con llevar un arma para estar en él. A 320/80 contra
+400/90 de cadera, el juego entero se veía con zoom.
+
+| | Antes | Ahora |
+|---|---|---|
+| `ArmLengthReady` / `FovReady` | 320 / 80 | **370 / 86** |
+| `SocketOffsetReady` | (0, 20, 8) | **(0, 14, 6)** |
+
+### Correr abre el plano
+
+`SetSprinting(bool)` suma `SprintArmBonus` (45 cm) y `SprintFovBonus` (7°) al
+encuadre que toque. **No es un cuarto estado y eso importa**: se puede correr
+con el arma fuera y con ella guardada, así que un estado propio tendría que
+pisar a los otros dos y acabarían peleándose. Apuntando no se aplica: ahí el
+plano tiene que ser exacto.
+
+Abrir el plano y alejar la cámara es lo que da sensación de velocidad;
+acercarla la quitaría.
+
+### El offset de apuntado ya no es un número fijo
+
+Era el fallo de las armas cortas: el desplazamiento lateral valía 28 cm
+**pasara lo que pasara**, pero el semiancho del cuadro encoge con el brazo. Un
+arma que cierra el plano a 200 dejaba al personaje mucho más al borde que una
+que lo deja en 300, con el mismo número.
+
+Ahora el offset va proporcional, `SocketOffsetAim × (Brazo / ArmLengthAim)`,
+acotado a [0,5, 1,6]. Así el personaje cae en la misma fracción del cuadro con
+cualquier arma.
+
+## Los números de daño estaban en el mundo, y por eso se veían borrosos
+
+`UTextRenderComponent` rasteriza el texto a un tamaño fijo y luego la
+perspectiva lo escala, así que a cualquier distancia que no sea la suya sale
+blando. Lo que hacen los shooters es dibujarlos en **espacio de pantalla**,
+proyectando el punto de impacto: el texto se rasteriza al tamaño al que se ve.
+
+`ADamageNumberActor` pasa a llevar un `UWidgetComponent` en `EWidgetSpace::Screen`
+con `WBP_DamageNumber` dentro, y `UDamageNumberWidget` expone el gancho
+`Pintar(Cantidad, Color, Escala)`, que implementa el Blueprint como el resto de
+la UI del proyecto.
+
+El actor conserva lo suyo —subida, deriva, desvanecido y vida corta—; lo único
+que cambia es quién dibuja. `MirarCamara` desaparece: un widget de pantalla no
+necesita orientarse. En su lugar hay `DelanteDeLaCamara()`, porque **un widget
+de pantalla detrás de la cámara proyecta a cualquier sitio**: es exactamente el
+fallo que ponía la chapa del enemigo junto al casco del jugador.
+
+## La API de UMG desde Python: la buena es el subsistema
+
+Este documento ya decía que `widget_tree` no está expuesto. Resulta que casi
+nada del árbol lo está, y se pierden rondas enteras probando:
+
+| Lo que NO funciona | Qué devuelve |
+|---|---|
+| `WidgetBlueprint.parent_class` | «Failed to find property» |
+| `WidgetTree.root_widget` | «Failed to find property» |
+| `WidgetBlueprintGeneratedClass.get_super_class()` | no existe |
+| `unreal.WidgetBlueprintLibrary` | no está expuesto |
+
+Lo que sí funciona es **`UMGEditor.WidgetBlueprintEditorSubsystem`**, y tiene
+todo lo que hace falta:
+
+| Función | Para qué |
+|---|---|
+| `create_widget_blueprint(folder_path, asset_name, parent_class)` | crear el asset |
+| `create_and_add_widget(wbp, clase, nombre, padre=None, indice=-1)` | añadir al árbol; sin padre y sin raíz, **es** la raíz |
+| `get_widgets(wbp)` | el árbol entero en profundidad, en orden de ranura |
+| `move_widget`, `remove_widget`, `rename_widget`, `wrap_widgets` | reordenar sin tocar el paquete a mano |
+| `toggle_widget_as_variable(wbp, widget, is_variable)` | exponerlo al grafo |
+
+Para saber el padre de un widget Blueprint, **instanciar y preguntar**:
+`isinstance(unreal.get_default_object(wbp.generated_class()), unreal.LaClase)`.
+
+Dos trampas más de esta tanda:
+
+- **El servidor MCP rechaza `import` dentro de una función**: «imports must be
+  at the top level of the script». Todos los `import` arriba, incluido
+  `traceback`.
+- **Tras crear un asset por script, el registro dice que no existe** mientras
+  el disco dice que sí: `does_asset_exist` devuelve falso y `create_*` falla
+  con «The path already exists». Se arregla con
+  `scan_paths_synchronous([carpeta], True)` y cargando con `load_object`.
+
+## Las miras: una por familia de arma
+
+Cuatro texturas de 256², generadas por `Art/Scripts/reticulas.py` con el mismo
+método que los iconos del inventario —funciones de distancia rasterizadas al
+cuádruple y bajadas después, que es el antialias—. Blanco roto con alfa, sin
+color.
+
+| Familia | Mira |
+|---|---|
+| Pistola | punto y cuatro marcas cortas |
+| Fusil | cruz fina y larga con hueco al centro |
+| Subfusil | cuatro corchetes de esquina |
+| Pesada | cuatro arcos, que son el cono de los perdigones |
+
+**Los dos brazos de cada esquina tienen que compartir el vértice.** El primer
+intento los dibujó cruzados y salieron cuatro cruces pequeñas en vez de cuatro
+corchetes; se vio componiendo las cuatro sobre el gris del terreno, que es como
+se juzga una mira, no sobre fondo transparente.
+
+`AWeaponBase::AimReticle` es `TSoftObjectPtr<UTexture2D>` y `GetAimReticle()`
+carga **síncrono**, por lo mismo que la silueta del medidor de calor: la mira se
+pinta en el fotograma en que desenfundas, no un rato después.
+
+## Las dos ranuras grandes son de equipo de mano, no solo de armas
+
+`SlotAcceptsItem` admite `Weapon` **y** `Tool`. El taladro y el pico de minería
+se empuñan igual que un arma, así que el día que entren no hay que tocar nada.
