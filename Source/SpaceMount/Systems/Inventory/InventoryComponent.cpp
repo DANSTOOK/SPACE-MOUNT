@@ -719,7 +719,7 @@ void UInventoryComponent::SetMarkedSlot(int32 Index)
 	}
 
 	MarkedSlot = Wanted;
-	OnInventoryUpdated.Broadcast();
+	OnMarkedSlotChanged.Broadcast(MarkedSlot);
 }
 
 void UInventoryComponent::ClearMarkedSlot()
@@ -730,7 +730,7 @@ void UInventoryComponent::ClearMarkedSlot()
 	}
 
 	MarkedSlot = INDEX_NONE;
-	OnInventoryUpdated.Broadcast();
+	OnMarkedSlotChanged.Broadcast(MarkedSlot);
 }
 
 void UInventoryComponent::RestoreSlots(const TArray<FInventorySlot>& NewSlots)

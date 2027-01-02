@@ -13,6 +13,20 @@ class APickupActorBase;
 /** La UI se refresca con esto. Sin parametros: el widget relee GetSlots() bajo demanda. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnInventoryUpdated);
 
+/**
+ * La casilla marcada ha cambiado.
+ *
+ * Va aparte de OnInventoryUpdated y ESO ES EL ARREGLO DE UN FALLO CONCRETO:
+ * marcar emitia el de siempre, el menu respondia con ClearChildren y rehacia
+ * las cuarenta celdas, y eso DESTRUIA la celda que tenias bajo el raton justo
+ * despues de que pidiera el arrastre. Resultado: el primer clic solo marcaba
+ * y hacia falta un segundo para poder mover nada.
+ *
+ * Marcar no cambia el contenido de ninguna casilla: es un color de borde y
+ * una ficha. No tiene por que repintar la rejilla entera.
+ */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMarkedSlotChanged, int32, Index);
+
 /** Para feedback puntual: toast de "+3 Helio-3", sonido de recogida, VFX. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnItemAdded, UItemDataAsset*, Item, int32, Amount);
 
@@ -38,6 +52,10 @@ public:
 	/** Se dispara tras cualquier cambio en las casillas. */
 	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Inventory|Events")
 	FOnInventoryUpdated OnInventoryUpdated;
+
+	/** Solo cambia el borde y la ficha: la rejilla NO se rehace. */
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Inventario")
+	FOnMarkedSlotChanged OnMarkedSlotChanged;
 
 	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Inventory|Events")
 	FOnItemAdded OnItemAdded;

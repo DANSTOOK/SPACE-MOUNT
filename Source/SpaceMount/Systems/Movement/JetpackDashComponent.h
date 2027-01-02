@@ -9,7 +9,27 @@
 class ACharacter;
 class UPointLightComponent;
 
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDashed, FVector, Direccion);
+/**
+ * Hacia donde se esquiva, RESPECTO AL PERSONAJE.
+ *
+ * Se manda al Blueprint para que elija animacion. Va como enum y no como
+ * vector porque quien lo recibe solo necesita saber cual de cuatro clips
+ * poner; clasificar el vector en cada sitio que lo escuche seria repetir la
+ * misma decision en varios grafos.
+ */
+UENUM(BlueprintType)
+enum class EDashDirection : uint8
+{
+	Adelante	UMETA(DisplayName = "Adelante"),
+	Atras		UMETA(DisplayName = "Atras"),
+	Izquierda	UMETA(DisplayName = "Izquierda"),
+	Derecha		UMETA(DisplayName = "Derecha")
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnDashed, FVector, Direccion, EDashDirection, Sentido);
+
+/** El jetpack se enciende o se apaga. Para el HUD y para el Niagara. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnJetpackChanged, bool, bActivo);
 
 /**
  * La esquiva de la mochila propulsada: un impulso lateral en el aire.
@@ -54,8 +74,43 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Space Mount|Movimiento")
 	float GetCooldownRemaining() const;
 
+	/**
+	 * Lo que queda de enfriado como fraccion: 1 listo, 0 recien gastado.
+	 *
+	 * Existe para la barra del HUD. Va aqui y no en el widget porque el
+	 * widget no tiene por que saber cuanto dura el enfriado de cada cuerpo
+	 * celeste ni de cada mochila.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Movimiento")
+	float GetDashCooldownFraction() const;
+
+	/**
+	 * Enciende el propulsor vertical: el SEGUNDO espacio, mantenido, en el
+	 * aire. No es un doble salto —no hay impulso de golpe—, es empuje
+	 * mientras aguantes y mientras quede combustible.
+	 *
+	 * Devuelve false si estas en el suelo, si ya esta encendido, si el
+	 * enfriado corre o si no queda combustible.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Movimiento")
+	bool TryJetpack();
+
+	/** Lo apaga. Se llama al soltar la tecla y al aterrizar. */
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Movimiento")
+	void StopJetpack();
+
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Movimiento")
+	bool IsJetpackActive() const { return bJetpackActivo; }
+
+	/** Combustible que queda, 0..1. Para la barra del HUD. */
+	UFUNCTION(BlueprintPure, Category = "Space Mount|Movimiento")
+	float GetJetpackFraction() const;
+
 	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Movimiento")
 	FOnDashed OnDashed;
+
+	UPROPERTY(BlueprintAssignable, Category = "Space Mount|Movimiento")
+	FOnJetpackChanged OnJetpackChanged;
 
 protected:
 	virtual void BeginPlay() override;
@@ -83,6 +138,22 @@ protected:
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento")
 	float DashUpImpulse = 0.0f;
+
+	/**
+	 * Cuanto vale la esquiva segun hacia donde va, multiplicando a DashImpulse.
+	 *
+	 * Una esquiva sirve para APARTARSE, asi que de lado y hacia atras tiene
+	 * que rendir mas que hacia delante; hacia delante no esquiva nada, solo
+	 * acorta distancia, y si valiera igual el jugador la usaria para correr.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento", meta = (ClampMin = "0.1", ClampMax = "2.0"))
+	float DashForwardScale = 0.75f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento", meta = (ClampMin = "0.1", ClampMax = "2.0"))
+	float DashSideScale = 1.15f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento", meta = (ClampMin = "0.1", ClampMax = "2.0"))
+	float DashBackScale = 1.25f;
 
 	/** Segundos entre esquivas. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento")
@@ -118,25 +189,57 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float DashEndSpeedFraction = 0.15f;
 
+	/**
+	 * Aceleracion del propulsor vertical, en cm/s2.
+	 *
+	 * Es aceleracion y no un impulso de golpe a proposito: un impulso seria
+	 * un doble salto, y lo que se pidio es mantener la tecla y subir. Ademas
+	 * una aceleracion se lee igual en cualquier cuerpo celeste -- en la Luna
+	 * compite contra 162 y en la Tierra contra 981, asi que el jetpack es
+	 * util en los dos sitios sin tocar el numero.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento|Jetpack", meta = (ClampMin = "0.0"))
+	float JetpackAccel = 1150.0f;
+
+	/** Tope de subida, en cm/s. Sin tope el jetpack es un ascensor infinito. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento|Jetpack", meta = (ClampMin = "0.0"))
+	float JetpackMaxClimb = 330.0f;
+
+	/** Cuanto aguanta encendido, en segundos. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento|Jetpack", meta = (ClampMin = "0.05"))
+	float JetpackSeconds = 0.9f;
+
+	/** Desde que se apaga hasta que se puede volver a encender. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento|Jetpack", meta = (ClampMin = "0.0"))
+	float JetpackCooldown = 2.0f;
+
+	/**
+	 * Cada cuanto empuja, en segundos.
+	 *
+	 * Va por temporizador repetido y no por Tick: la regla del proyecto deja
+	 * el Tick para presentacion, y ademas un paso fijo hace que el empuje no
+	 * dependa de los fotogramas por segundo.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento|Jetpack", meta = (ClampMin = "0.008", ClampMax = "0.1"))
+	float JetpackPaso = 0.02f;
+
 	/** Amplitud del golpe de camara al esquivar. 0 lo apaga. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento|Aviso", meta = (ClampMin = "0.0"))
 	float CameraKick = 1.4f;
 
-	/** Brillo del fogonazo de la mochila. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento|Aviso", meta = (ClampMin = "0.0"))
-	float FlashIntensity = 14000.0f;
-
-	/** Alcance del fogonazo, en cm. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento|Aviso", meta = (ClampMin = "0.0", Units = "Centimeters"))
-	float FlashRadius = 420.0f;
-
-	/** Color del fogonazo. El cian es el del jetpack. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento|Aviso")
-	FLinearColor FlashColor = FLinearColor(0.25f, 0.85f, 1.0f, 1.0f);
-
-	/** Donde cuelga el fogonazo respecto al actor: a la espalda y a su altura. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Space Mount|Movimiento|Aviso")
-	FVector FlashOffset = FVector(-34.0f, 0.0f, 48.0f);
+	/**
+	 * EL FOGONAZO SE HA QUITADO.
+	 *
+	 * Era una luz puntual cian a la espalda, y en partida se veia como un
+	 * destello azul raro: una luz sin malla que la emita no parece un
+	 * propulsor, parece un fallo de iluminacion. El aviso de la esquiva lo
+	 * dan ahora el golpe de camara, la animacion por sentido y la barra de
+	 * enfriado del HUD, que son las tres cosas que el jugador si relaciona
+	 * con lo que acaba de pulsar.
+	 *
+	 * Cuando la mochila sea una malla aparte con toberas, el efecto va ahi:
+	 * un Niagara en cada tobera, que si se lee como propulsion.
+	 */
 
 private:
 	UFUNCTION()
@@ -147,15 +250,22 @@ private:
 	/** Hacia donde esquivar: la entrada del jugador, y si no hay, a su derecha. */
 	FVector DireccionDeEsquiva() const;
 
-	/** Corta la rafaga y apaga el fogonazo. Va por temporizador, no por Tick. */
+	/** Corta la rafaga. Va por temporizador, no por Tick. */
 	void AcabarImpulso();
 
-	/** El fogonazo de la mochila. Nace apagado y solo vive DashDuration. */
-	UPROPERTY()
-	TObjectPtr<UPointLightComponent> Fogonazo;
+	/** Un empuje del jetpack. Lo llama el temporizador repetido. */
+	void PulsoJetpack();
+
+	/** Clasifica el vector contra el frente del personaje. */
+	EDashDirection SentidoDe(const FVector& Hacia) const;
 
 	FTimerHandle RelojImpulso;
+	FTimerHandle RelojJetpack;
 
 	float UltimoDash = -1000.0f;
 	int32 DashesGastados = 0;
+
+	bool bJetpackActivo = false;
+	float JetpackRestante = 0.0f;
+	float UltimoJetpack = -1000.0f;
 };

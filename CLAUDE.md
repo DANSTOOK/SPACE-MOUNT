@@ -5648,3 +5648,144 @@ regla 2 del proyecto. `RecogerDelSuelo` pregunta ahora por la interfaz —
 `OpensPanel`, que ya existía y que el banco devuelve `true` — en vez de por el
 componente. Quien se abre, se abre con E, y un dron o una terminal nuevos
 entran sin tocar al personaje.
+
+## El arrastre pedía dos clics, y la causa estaba en el delegado
+
+Reportado como que «a veces hay que dar dos clics para poder arrastrar». No era
+Slate ni el umbral de 2 px: era que **marcar repintaba la rejilla entera**.
+
+`SetMarkedSlot` emitía `OnInventoryUpdated`, el menú respondía con
+`ClearChildren` y rehacía las cuarenta celdas — y eso **destruía la celda que
+tenías bajo el ratón** justo después de que pidiera el arrastre. Slate perdía
+al widget a medio gesto, así que el primer clic solo marcaba.
+
+`UInventoryComponent` tiene ahora **`OnMarkedSlotChanged(int32)`**, un delegado
+propio, y `SetMarkedSlot` y `ClearMarkedSlot` emiten ese en vez del de
+inventario. En el menú, `AlMarcar` recorre los hijos que **ya existen** y les
+cambia el borde; no crea ni destruye nada.
+
+| | Antes | Ahora |
+|---|---|---|
+| Qué emite marcar | `OnInventoryUpdated` | **`OnMarkedSlotChanged`** |
+| Qué hace el menú | `ClearChildren` + 40 celdas nuevas | recorre los hijos y repinta el borde |
+| La celda bajo el ratón | se destruye | **sobrevive** |
+
+**Cada rejilla se compara con la marca de SU inventario.** Con una sola,
+marcar en el cofre encendería también la misma casilla de la mochila: son dos
+componentes distintos y cada uno lleva su `MarkedSlot`.
+
+**La ficha del ítem se saca aparte, sin rehacer la rejilla.** `FichaMarcada`
+lee la casilla marcada del cofre primero y la de la mochila después — el mismo
+orden que `TraspasarMarcada`, para que lo marcado en el cofre mande igual que
+con F. Antes la ficha se rellenaba **dentro** del bucle que construía las
+celdas, así que dependía del repintado que acabamos de quitar.
+
+## Agacharse con C, fabricar a mano con Q
+
+A petición del usuario. `IA_Craft` pasa de **C** a **Q** y la **C** queda libre
+para `IA_Crouch`, una acción nueva.
+
+**El agachado es un estado, no un mantener.** Con `Started` y un toggle, una
+pulsación entra y otra sale; mantener la tecla obligaría a tenerla pulsada para
+moverse agachado, que es justo lo que cansa.
+
+No hubo que tocar la máquina de estados: `ABP_Astronaut` ya tiene `CrouchIdle`
+colgando de `bIsCrouching`, que lee `bIsCrouched` del `Character`.
+
+**Sin `bCanCrouch`, `Crouch()` no hace absolutamente nada y no avisa.** Es el
+fallo mudo clásico del agachado: la propiedad vive en `NavAgentProps` del
+`CharacterMovementComponent` y nace en falso. Puesta en los dos Blueprints de
+personaje.
+
+| Comprobado en PIE | Resultado |
+|---|---|
+| Llamar al evento de `IA_Crouch` | `is_crouched` **true** |
+| Llamarlo otra vez | `is_crouched` **false** |
+| Velocidad agachado | 150 |
+
+## El zoom de sprint estaba escrito y no lo llamaba nadie
+
+`UAimCameraComponent::SetSprinting` existía desde la tanda anterior y
+**ninguna parte del proyecto la llamaba**, así que correr no movía la cámara
+por mucho que los valores estuvieran puestos. Ahora la llama el `Started` de
+`IA_Sprint`, y el `Completed` la apaga **sin condición**: si sueltas la tecla
+en el aire, al caer no puedes quedarte ni corriendo a 450 ni con la cámara
+pegada.
+
+Y los dos bonos iban **al revés**: eran +45 de brazo y +7 de FOV, o sea la
+cámara se alejaba al correr. Correr quiere acercarse.
+
+| | Antes | Ahora |
+|---|---|---|
+| `SprintArmBonus` | +45 | **−62** |
+| `SprintFovBonus` | +7 | **+6** |
+
+| Medido en PIE | Brazo de cámara |
+|---|---|
+| Reposo | 460,0 |
+| Corriendo | **398,0** |
+| Al soltar | 460,0 |
+
+## El jetpack: el segundo espacio no es un doble salto
+
+La mochila propulsada ya hacía el dash; faltaba la otra mitad. El **segundo
+espacio, ya en el aire**, enciende el propulsor: mantenerlo sube mientras quede
+combustible y soltarlo lo apaga. Mantener es lo que distingue un jetpack de un
+impulso, y por eso no es un doble salto.
+
+`UJetpackDashComponent` gana `TryJetpack`, `StopJetpack`, `IsJetpackActive` y
+`GetJetpackFraction`. El empuje va por **temporizador repetido**, no por Tick:
+cada paso suma `JetpackAccel × JetpackPaso` a la vertical y la recorta a
+`JetpackMaxClimb`, que es lo que evita que la velocidad se dispare.
+
+| Propiedad | Valor |
+|---|---|
+| `JetpackAccel` | 1150 |
+| `JetpackMaxClimb` | 330 |
+| `JetpackSeconds` | 0,9 |
+| `JetpackCooldown` | 2,0 |
+| `JetpackPaso` | 0,02 |
+
+**`AlAterrizar` apaga el propulsor y rellena el depósito.** Es el mismo sitio
+que ya reiniciaba la cuenta de esquivas, y por lo mismo: aterrizar es el evento
+que devuelve la mochila a cero.
+
+**El `Completed` de `IA_Jump` apaga sin condición**, igual que el sprint:
+soltar tiene que apagar el propulsor aunque para entonces ya hayas tocado
+suelo.
+
+## El dash: sin destello, y distinto según hacia dónde
+
+«Hay un efecto raro azul o destello que se ve mal». Era una `UPointLightComponent`
+cian a la espalda, puesta como aviso del dash. **Quitada entera** — no atenuada:
+un punto de luz azul sobre el traje blanco no se lee como propulsión, se lee
+como un fallo.
+
+El dash gana además dirección. `EDashDirection` (Adelante, Atrás, Izquierda,
+Derecha) se calcula contra la rotación **del control**, no la del actor, porque
+es hacia donde mira el jugador lo que define «a la izquierda».
+
+| Sentido | Escala |
+|---|---|
+| Adelante | **0,75** |
+| Izquierda / derecha | **1,15** |
+| Atrás | **1,25** |
+
+Hacia los lados y atrás es donde una esquiva sirve; hacia delante es casi una
+carrera, así que se recorta. `OnDashed` pasa a dos parámetros —el vector y el
+sentido— para que la animación pueda elegir clip.
+
+## Lo que esta tanda deja abierto
+
+- **El jetpack no se ha medido en vuelo.** El código está compilado y cableado,
+  pero la medición falló por la trampa de siempre: `MOVE_FALLING` escrito a mano
+  no es estar cayendo hasta el siguiente fotograma, y un salto de verdad no
+  cabía en los 25 s que PIE aguanta por llamada. Falta la tabla de alturas.
+- **No hay barra de enfriado del dash ni de combustible del jetpack en el HUD.**
+  `GetDashCooldownFraction` y `GetJetpackFraction` están y no los pinta nadie.
+- **No hay animación de dash hacia delante.** `EDashDirection` llega al
+  Blueprint y nadie la usa todavía.
+- **El arrastre a la primera no se ha probado con ratón de verdad.** La sesión
+  es remota: el clic en segundo plano se rechaza y la captura de pantalla
+  completa devuelve 0×0. Lo que sí está comprobado es que marcar ya no dispara
+  ningún `ClearChildren`, que era la causa.

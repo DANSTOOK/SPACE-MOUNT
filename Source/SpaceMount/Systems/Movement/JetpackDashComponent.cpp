@@ -4,7 +4,6 @@
 
 #include "Systems/Combat/AimCameraComponent.h"
 
-#include "Components/PointLightComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -14,17 +13,6 @@
 UJetpackDashComponent::UJetpackDashComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
-
-	// El fogonazo se crea aqui y no al esquivar: generar componentes en
-	// caliente cuesta, y una luz apagada no pinta nada. Es el mismo patron que
-	// usa AWeaponBase con las luces del disparo.
-	Fogonazo = CreateDefaultSubobject<UPointLightComponent>(TEXT("FogonazoMochila"));
-	if (Fogonazo != nullptr)
-	{
-		Fogonazo->SetVisibility(false);
-		Fogonazo->SetCastShadows(false);
-		Fogonazo->bUseInverseSquaredFalloff = false;
-	}
 }
 
 void UJetpackDashComponent::BeginPlay()
@@ -34,15 +22,7 @@ void UJetpackDashComponent::BeginPlay()
 	// Un BeginPlay puede correr dos veces sobre el mismo actor, y AddDynamic
 	// sobre un delegado ya atado no avisa: para el editor en seco. Es el
 	// ensure que tumbaba este proyecto, asi que se pregunta antes.
-	if (Fogonazo != nullptr && GetOwner() != nullptr && GetOwner()->GetRootComponent() != nullptr)
-	{
-		Fogonazo->AttachToComponent(GetOwner()->GetRootComponent(), FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-		Fogonazo->SetRelativeLocation(FlashOffset);
-		Fogonazo->SetLightColor(FlashColor);
-		Fogonazo->SetAttenuationRadius(FlashRadius);
-		Fogonazo->SetIntensity(0.0f);
-		Fogonazo->SetVisibility(false);
-	}
+	JetpackRestante = JetpackSeconds;
 
 	if (ACharacter* const Personaje = DuenyoPersonaje())
 	{
@@ -71,6 +51,36 @@ ACharacter* UJetpackDashComponent::DuenyoPersonaje() const
 void UJetpackDashComponent::AlAterrizar(const FHitResult& Golpe)
 {
 	DashesGastados = 0;
+
+	// Tocar suelo rellena el deposito y apaga el propulsor. Sin esto se podria
+	// aterrizar con el jetpack encendido y seguir empujando contra el suelo.
+	StopJetpack();
+	JetpackRestante = JetpackSeconds;
+}
+
+EDashDirection UJetpackDashComponent::SentidoDe(const FVector& Hacia) const
+{
+	const ACharacter* const Personaje = DuenyoPersonaje();
+	if (Personaje == nullptr)
+	{
+		return EDashDirection::Atras;
+	}
+
+	// Contra el frente del CONTROL, no el del actor: con el arma guardada el
+	// cuerpo mira hacia donde anda, asi que el frente del actor seria el de la
+	// propia esquiva y daria "adelante" siempre.
+	const FRotator Mirada(0.0f, Personaje->GetControlRotation().Yaw, 0.0f);
+	const FVector Frente = FRotationMatrix(Mirada).GetUnitAxis(EAxis::X);
+	const FVector Derecha = FRotationMatrix(Mirada).GetUnitAxis(EAxis::Y);
+
+	const float Delante = FVector::DotProduct(Hacia, Frente);
+	const float Lado = FVector::DotProduct(Hacia, Derecha);
+
+	if (FMath::Abs(Delante) >= FMath::Abs(Lado))
+	{
+		return Delante >= 0.0f ? EDashDirection::Adelante : EDashDirection::Atras;
+	}
+	return Lado >= 0.0f ? EDashDirection::Derecha : EDashDirection::Izquierda;
 }
 
 bool UJetpackDashComponent::CanDash() const
@@ -104,6 +114,99 @@ float UJetpackDashComponent::GetCooldownRemaining() const
 
 	const float Pasado = Mundo->GetTimeSeconds() - UltimoDash;
 	return FMath::Max(0.0f, DashCooldown - Pasado);
+}
+
+float UJetpackDashComponent::GetDashCooldownFraction() const
+{
+	if (DashCooldown <= 0.0f)
+	{
+		return 1.0f;
+	}
+	return FMath::Clamp(1.0f - GetCooldownRemaining() / DashCooldown, 0.0f, 1.0f);
+}
+
+float UJetpackDashComponent::GetJetpackFraction() const
+{
+	if (JetpackSeconds <= 0.0f)
+	{
+		return 0.0f;
+	}
+	return FMath::Clamp(JetpackRestante / JetpackSeconds, 0.0f, 1.0f);
+}
+
+bool UJetpackDashComponent::TryJetpack()
+{
+	ACharacter* const Personaje = DuenyoPersonaje();
+	UCharacterMovementComponent* const Mov = Personaje != nullptr ? Personaje->GetCharacterMovement() : nullptr;
+	if (Mov == nullptr || !Mov->IsFalling() || bJetpackActivo)
+	{
+		return false;
+	}
+
+	const UWorld* const Mundo = GetWorld();
+	const float Ahora = Mundo != nullptr ? Mundo->GetTimeSeconds() : 0.0f;
+	if (Ahora - UltimoJetpack < JetpackCooldown && JetpackRestante < JetpackSeconds)
+	{
+		return false;
+	}
+
+	if (JetpackRestante <= 0.0f)
+	{
+		return false;
+	}
+
+	bJetpackActivo = true;
+	if (UWorld* const M = GetWorld())
+	{
+		M->GetTimerManager().SetTimer(RelojJetpack, this, &UJetpackDashComponent::PulsoJetpack, JetpackPaso, true, 0.0f);
+	}
+
+	OnJetpackChanged.Broadcast(true);
+	return true;
+}
+
+void UJetpackDashComponent::StopJetpack()
+{
+	if (!bJetpackActivo)
+	{
+		return;
+	}
+
+	bJetpackActivo = false;
+	if (UWorld* const Mundo = GetWorld())
+	{
+		Mundo->GetTimerManager().ClearTimer(RelojJetpack);
+		UltimoJetpack = Mundo->GetTimeSeconds();
+	}
+
+	OnJetpackChanged.Broadcast(false);
+}
+
+void UJetpackDashComponent::PulsoJetpack()
+{
+	ACharacter* const Personaje = DuenyoPersonaje();
+	UCharacterMovementComponent* const Mov = Personaje != nullptr ? Personaje->GetCharacterMovement() : nullptr;
+	if (Mov == nullptr || !Mov->IsFalling())
+	{
+		StopJetpack();
+		return;
+	}
+
+	JetpackRestante -= JetpackPaso;
+	if (JetpackRestante <= 0.0f)
+	{
+		JetpackRestante = 0.0f;
+		StopJetpack();
+		return;
+	}
+
+	// Se SUMA aceleracion y se acota la subida, en vez de escribir la
+	// velocidad: escribiendola, el jetpack cancelaria la caida de golpe y se
+	// sentiria como un ascensor. Sumando, la gravedad sigue ahi y el
+	// propulsor pelea contra ella, que es lo que se quiere notar.
+	FVector V = Mov->Velocity;
+	V.Z = FMath::Min(V.Z + JetpackAccel * JetpackPaso, JetpackMaxClimb);
+	Mov->Velocity = V;
 }
 
 FVector UJetpackDashComponent::DireccionDeEsquiva() const
@@ -149,7 +252,19 @@ bool UJetpackDashComponent::TryDash()
 		return false;
 	}
 
-	const FVector Impulso = Hacia * DashImpulse + FVector::UpVector * DashUpImpulse;
+	// El sentido decide cuanto rinde: apartarse vale mas que avanzar.
+	const EDashDirection Sentido = SentidoDe(Hacia);
+	float Escala = DashSideScale;
+	if (Sentido == EDashDirection::Adelante)
+	{
+		Escala = DashForwardScale;
+	}
+	else if (Sentido == EDashDirection::Atras)
+	{
+		Escala = DashBackScale;
+	}
+
+	const FVector Impulso = Hacia * (DashImpulse * Escala) + FVector::UpVector * DashUpImpulse;
 
 	// bXYOverride cierto: la esquiva SUSTITUYE la velocidad horizontal en vez
 	// de sumarse. Sumando, esquivar mientras corres da un empujon enorme y
@@ -173,29 +288,17 @@ bool UJetpackDashComponent::TryDash()
 		}
 	}
 
-	if (Fogonazo != nullptr)
-	{
-		Fogonazo->SetIntensity(FlashIntensity);
-		Fogonazo->SetVisibility(true);
-	}
-
 	if (UWorld* const Mundo = GetWorld())
 	{
 		Mundo->GetTimerManager().SetTimer(RelojImpulso, this, &UJetpackDashComponent::AcabarImpulso, DashDuration, false);
 	}
 
-	OnDashed.Broadcast(Hacia);
+	OnDashed.Broadcast(Hacia, Sentido);
 	return true;
 }
 
 void UJetpackDashComponent::AcabarImpulso()
 {
-	if (Fogonazo != nullptr)
-	{
-		Fogonazo->SetIntensity(0.0f);
-		Fogonazo->SetVisibility(false);
-	}
-
 	ACharacter* const Personaje = DuenyoPersonaje();
 	UCharacterMovementComponent* const Mov = Personaje != nullptr ? Personaje->GetCharacterMovement() : nullptr;
 	if (Mov == nullptr)
