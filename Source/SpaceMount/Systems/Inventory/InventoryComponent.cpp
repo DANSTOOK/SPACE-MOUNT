@@ -106,26 +106,11 @@ int32 UInventoryComponent::GetAcceptableAmount(const UItemDataAsset* Item) const
 	{
 		return 0;
 	}
-	const int32 MaxStack = FMath::Max(1, Item->MaxStack);
-	// Un objeto unico ya en la mochila no admite mas; si no esta, cabe exactamente uno.
-	if (Item->bUnique)
-	{
-		for (const FInventorySlot& Slot : Slots)
-		{
-			if (!Slot.IsEmpty() && Slot.Item == Item)
-			{
-				return 0;
-			}
-		}
-		for (const FInventorySlot& Slot : Slots)
-		{
-			if (Slot.IsEmpty())
-			{
-				return 1;
-			}
-		}
-		return 0;
-	}
+	// bUnique son DOS reglas distintas y antes eran una sola:
+	// no apila (una unidad por casilla) y -- esto ya no -- una en toda la
+	// mochila. Llevar dos pistolas iguales, una en cada ranura de arma, es
+	// normal en cualquier juego; lo que no tiene sentido es que se fusionen.
+	const int32 MaxStack = Item->bUnique ? 1 : FMath::Max(1, Item->MaxStack);
 	int32 Acceptable = 0;
 	for (const FInventorySlot& Slot : Slots)
 	{
@@ -151,18 +136,9 @@ int32 UInventoryComponent::AddItem(UItemDataAsset* Item, int32 Amount)
 	{
 		Slots.SetNum(FMath::Max(1, NumSlots));
 	}
-	const int32 MaxStack = FMath::Max(1, Item->MaxStack);
-	// Objeto unico (armas, herramientas): entra UNO en toda la mochila, no uno por casilla.
-	// Se comprueba contra GetAcceptableAmount para que la recogida parcial del pickup
-	// y lo que de verdad acepta el inventario digan siempre lo mismo.
-	if (Item->bUnique)
-	{
-		if (GetAcceptableAmount(Item) <= 0)
-		{
-			return 0;
-		}
-		Amount = 1;
-	}
+	// Una unidad por casilla, y tantas casillas como haga falta: el reparto
+	// generico ya hace eso con MaxStack a 1, sin necesitar un caso aparte.
+	const int32 MaxStack = Item->bUnique ? 1 : FMath::Max(1, Item->MaxStack);
 	int32 Remaining = Amount;
 	// Paso 1: completar stacks parciales que ya existen, para no fragmentar el inventario.
 	for (FInventorySlot& Slot : Slots)
@@ -668,16 +644,6 @@ int32 UInventoryComponent::TransferSlotToIndex(UInventoryComponent* Target, int3
 		{
 			return 0;
 		}
-		// Ninguno de los dos puede acabar duplicado si es unico.
-		if (Item->bUnique && Target->HasItemInstance(Item, TargetIndex))
-		{
-			return 0;
-		}
-		if (Dest.Item->bUnique && HasItemInstance(Dest.Item, SlotIndex))
-		{
-			return 0;
-		}
-
 		// El que viene de vuelta tiene que caber en la casilla de origen.
 		if (!SlotAcceptsItem(SlotIndex, Dest.Item))
 		{
@@ -715,11 +681,7 @@ int32 UInventoryComponent::TransferSlotToIndex(UInventoryComponent* Target, int3
 	}
 	else
 	{
-		if (Item->bUnique && Target->HasItemInstance(Item, INDEX_NONE))
-		{
-			return 0;
-		}
-		Moved = Item->bUnique ? 1 : FMath::Min(Wanted, MaxStack);
+		Moved = FMath::Min(Wanted, MaxStack);
 		Dest.Item = Item;
 		Dest.Quantity = Moved;
 	}

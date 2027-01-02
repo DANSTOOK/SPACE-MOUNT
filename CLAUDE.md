@@ -5527,3 +5527,58 @@ pinta en el fotograma en que desenfundas, no un rato después.
 
 `SlotAcceptsItem` admite `Weapon` **y** `Tool`. El taladro y el pico de minería
 se empuñan igual que un arma, así que el día que entren no hay que tocar nada.
+
+## La barra: dos rejillas, no una
+
+Las dos primeras casillas son equipo de mano y las otras cuatro, generales.
+Eso no se puede pintar con una sola `UniformGridPanel`: una rejilla uniforme da
+a **todas** las celdas el mismo ancho, así que ni el doble de tamaño ni un
+hueco solo entre la 2 y la 3 caben ahí de ninguna manera.
+
+```
+HotbarPanel (Border)
+└ HotbarFila (HorizontalBox)
+  ├ HotbarGridArmas (UniformGridPanel)   celda 128×128, 30 px de margen derecho
+  └ HotbarGrid      (UniformGridPanel)   celda 64×64, las cuatro generales
+```
+
+`RefrescarBarra` reparte mirando `GetWeaponSlots()`, no un número escrito: las
+de índice menor van a la rejilla de armas con su propia columna, y el resto a
+la general con la columna corrida (`índice − tope`). Si mañana hay tres ranuras
+de equipo, el reparto sale solo.
+
+**El envoltorio se hizo con `wrap_widgets`, no reparentando a mano.** Un
+`Border` admite un hijo y ya lo tenía; envolver el que hay en un
+`HorizontalBox` es lo único que no rompe la referencia que el grafo ya usaba.
+
+## `bUnique` eran dos reglas metidas en una
+
+Significaba a la vez «no apila» y «solo una en toda la mochila». Lo segundo
+estaba de más: llevar dos pistolas iguales, una en cada ranura de equipo, es
+normal en cualquier juego; lo que no tiene sentido es que se fusionen en una
+pila de dos.
+
+Ahora `bUnique` es **solo** «una unidad por casilla», y el reparto genérico ya
+hace eso con `MaxStack` a 1. Desaparecen los tres `HasItemInstance` de
+`TransferSlotToIndex`, el caso aparte de `AddItem` y el de
+`GetAcceptableAmount`, que ahora cuenta casillas como cualquier otro ítem.
+
+El `MaxStack` se deriva (`bUnique ? 1 : Item->MaxStack`) en vez de confiar en
+el dato: el aviso del data asset es solo un aviso de editor, y un asset viejo
+con `bUnique` y `MaxStack` 5 habría apilado armas sin que nada fallara.
+
+## El número de daño se ata por `BindWidget`, no por evento
+
+El primer montaje expuso `Pintar` como `BlueprintImplementableEvent` para que
+lo implementara el Blueprint, como el resto de la UI. No salió: el grafo de un
+widget recién creado **nace vacío** y montarle un evento por DSL es terreno
+resbaladizo.
+
+La salida es `UPROPERTY(meta = (BindWidget)) UTextBlock* Cifra` y `Pintar` con
+cuerpo en C++. Son dos líneas, y la gracia está en que **falla en compilación**
+si el Blueprint no tiene un widget llamado `Cifra`: mejor un error que un
+número que no se pinta y nadie sabe por qué.
+
+La escala va en `SetRenderScale`, no en el tamaño de la fuente: cambiar la
+fuente obliga a Slate a rasterizar un glifo nuevo justo en el fotograma del
+impacto, que es cuando menos conviene.

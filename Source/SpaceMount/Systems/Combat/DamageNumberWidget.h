@@ -6,6 +6,8 @@
 #include "Blueprint/UserWidget.h"
 #include "DamageNumberWidget.generated.h"
 
+class UTextBlock;
+
 /**
  * El numero de dano, en UMG.
  *
@@ -31,6 +33,19 @@ public:
 	 * La escala va aparte del color porque un critico se lee antes por el
 	 * tamano que por el tono, sobre todo sobre el terreno lunar claro.
 	 */
-	UFUNCTION(BlueprintImplementableEvent, Category = "Space Mount|Dano")
+	UFUNCTION(BlueprintCallable, Category = "Space Mount|Dano")
 	void Pintar(int32 Cantidad, FLinearColor Color, float Escala);
+
+protected:
+	/**
+	 * El TextBlock del widget, atado por nombre.
+	 *
+	 * BindWidget en vez de un evento de Blueprint: el grafo de un widget
+	 * recien creado nace vacio y montarlo por DSL es terreno resbaladizo,
+	 * mientras que esto es una sola linea y falla en COMPILACION si el
+	 * Blueprint no tiene un widget llamado "Cifra". Mejor un error que un
+	 * numero que no se pinta.
+	 */
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidget), Category = "Space Mount|Dano")
+	TObjectPtr<UTextBlock> Cifra;
 };
